@@ -1,0 +1,119 @@
+# BTL1 Lab 06b - TheHive 5 Case Management Stack
+# IMPORTANT FOR 16 GB RAM HOST:
+# 1. Stop all other Docker labs (`docker compose down`) before starting TheHive 5!
+# 2. On Windows Docker Desktop (WSL2), run in Admin PowerShell BEFORE starting:
+#      wsl -d docker-desktop sysctl -w vm.max_map_count=262144
+# 3. Wait ~60-90 seconds for Cassandra + Elasticsearch + TheHive to initialize,
+#    then open http://localhost:9000 (default superadmin: admin@thehive.local / secret)
+
+services:
+  cassandra:
+    image: cassandra:4
+    container_name: btl1-lab06b-cassandra
+    environment:
+      CASSANDRA_CLUSTER_NAME: "TheHive"
+      CASSANDRA_GC_LOG_ENABLED: "false"
+      MAX_HEAP_SIZE: "1G"
+      HEAP_NEWSIZE: "256M"
+    volumes:
+      - cassandra_data:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces'"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+    mem_limit: 1800m
+    cpus: 1.0
+    networks:
+      - thehive_net
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.9
+    container_name: btl1-lab06b-elasticsearch
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      cluster.name: hive
+      ES_JAVA_OPTS: "-Xms1g -Xmx1g"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+    mem_limit: 1800m
+    cpus: 1.0
+    networks:
+      - thehive_net
+
+  minio:
+    image: quay.io/minio/minio:latest
+    container_name: btl1-lab06b-minio
+    command: server /data --console-address ":9001"
+    ports:
+      - "9002:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: "minioadmin"
+      MINIO_ROOT_PASSWORD: "MinioLabPassword123!"
+    volumes:
+      - minio_data:/data
+    mem_limit: 512m
+    cpus: 0.5
+    networks:
+      - thehive_net
+
+  thehive:
+    image: strangebee/thehive:latest
+    container_name: btl1-lab06b-thehive5
+    depends_on:
+      cassandra:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    ports:
+      - "9000:9000"
+    environment:
+      JVM_OPTS: "-Xms768m -Xmx1G"
+    command:
+      - --secret
+      - "btl1-local-lab-secret-key-2026"
+      - --cql-hostnames
+      - "cassandra"
+      - --index-backend
+      - "elasticsearch"
+      - --es-hostnames
+      - "elasticsearch"
+      - --s3-endpoint
+      - "http://minio:9000"
+      - --s3-access-key
+      - "minioadmin"
+      - --s3-secret-key
+      - "MinioLabPassword123!"
+      - --s3-use-path-access-style
+    volumes:
+      - thehive_data:/etc/thehive
+    mem_limit: 1536m
+    cpus: 1.0
+    networks:
+      - thehive_net
+
+volumes:
+  cassandra_data:
+  es_data:
+  minio_data:
+  thehive_data:
+
+networks:
+  thehive_net:
+    driver: bridge

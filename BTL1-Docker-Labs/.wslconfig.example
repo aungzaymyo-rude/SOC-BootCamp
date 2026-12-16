@@ -1,0 +1,10 @@
+# Copy this file to C:\Users\<YourUsername>\.wslconfig on Windows 10/11
+# Then run `wsl --shutdown` in PowerShell and restart Docker Desktop.
+# Tuned for a 16 GB RAM / 4 CPU Core host running one BTL1 Docker lab at a time.
+
+[wsl2]
+memory=8GB
+processors=3
+swap=2GB
+localhostForwarding=true
+autoMemoryReclaim=gradual

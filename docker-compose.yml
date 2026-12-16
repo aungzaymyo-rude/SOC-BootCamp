@@ -15,7 +15,7 @@ services:
 
   phish-gateway:
     build:
-      context: .
+      context: ./triage-agent-workflow/phishtool
       dockerfile: Dockerfile
     environment:
       REDIS_URL: redis://redis:6379/0
@@ -70,7 +70,7 @@ services:
 
   splunk-light:
     build:
-      context: ./splunk-light
+      context: ./triage-agent-workflow/splunk
       dockerfile: Dockerfile
     environment:
       SPLUNK_DB_PATH: /app/data/splunk_events.db

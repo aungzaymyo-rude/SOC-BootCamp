@@ -1,0 +1,41 @@
+services:
+  loggen-and-sigma:
+    build: ./log-generator
+    container_name: btl1-lab05-loggen-sigma
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./ingested_logs:/ingested_logs
+      - ./sigma_rules:/sigma_rules
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - siem_net
+
+  splunk:
+    image: splunk/splunk:latest
+    container_name: btl1-lab05-splunk
+    depends_on:
+      - loggen-and-sigma
+    environment:
+      SPLUNK_START_ARGS: "--accept-license"
+      SPLUNK_GENERAL_TERMS: "--accept-sgt-current-at-splunk-com"
+      SPLUNK_PASSWORD: "BTL1Splunk2026!"
+    ports:
+      - "8000:8000"
+      - "8089:8089"
+    volumes:
+      - ./ingested_logs:/opt/btl1_logs:ro
+      - ./splunk-app/btl1_lab_app:/opt/splunk/etc/apps/btl1_lab_app
+      - splunk_var:/opt/splunk/var
+    mem_limit: 4g
+    cpus: 2.0
+    networks:
+      - siem_net
+
+volumes:
+  splunk_var:
+
+networks:
+  siem_net:
+    driver: bridge

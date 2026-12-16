@@ -2,12 +2,14 @@
 
 Deterministic email and observable analysis with a FastAPI sync API and Redis-backed queue. No language model runs in this service. The gateway is the only container attached to both networks; Redis and the example agent have no WAN route.
 
+Run the following commands from the repository root.
+
 ## Run
 
 ```sh
 docker compose up --build -d
 curl -sS http://127.0.0.1:8010/health
-curl -sS -F 'file=@sample_test.eml' http://127.0.0.1:8010/analyze/eml
+curl -sS -F 'file=@triage-agent-workflow/phishtool/sample_test.eml' http://127.0.0.1:8010/analyze/eml
 ```
 
 For a protected deployment, set `PHISH_GATEWAY_API_KEY` in the environment (or a protected Compose env file); use `Authorization: Bearer <key>` on analysis and queue API requests. Published ports bind to host loopback only. Do not expose them directly to an untrusted network. `/health` and the UI shell are unauthenticated and expose no report data.
@@ -27,7 +29,7 @@ Queued jobs are stored under `phish_job:<job_id>`, queued as IDs on `phish_enric
 For an HTTP queue submission:
 
 ```sh
-curl -sS -F 'file=@sample_test.eml' http://127.0.0.1:8010/queue/submit
+curl -sS -F 'file=@triage-agent-workflow/phishtool/sample_test.eml' http://127.0.0.1:8010/queue/submit
 curl -sS http://127.0.0.1:8010/queue/result/<job_id>
 ```
 
@@ -52,6 +54,7 @@ The API key is optional for local bring-up; configure it before using the gatewa
 ## Tests
 
 ```sh
+cd triage-agent-workflow/phishtool
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -p 'test_*.py'
 ```

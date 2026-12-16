@@ -1,0 +1,52 @@
+services:
+  cyberchef:
+    image: ghcr.io/gchq/cyberchef:latest
+    container_name: btl1-lab02-cyberchef
+    ports:
+      - "8080:8080"
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - phish_net
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: btl1-lab02-mailpit
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+    environment:
+      MP_MAX_MESSAGES: 500
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - phish_net
+
+  mock-phish-server:
+    build: ./mock-phish
+    container_name: btl1-lab02-mockphish
+    ports:
+      - "8888:8888"
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - phish_net
+
+  phishing-workbench:
+    build: ./workbench
+    container_name: btl1-lab02-workbench
+    stdin_open: true
+    tty: true
+    depends_on:
+      - mailpit
+      - mock-phish-server
+    volumes:
+      - ./evidence:/evidence
+    mem_limit: 256m
+    cpus: 1.0
+    networks:
+      - phish_net
+
+networks:
+  phish_net:
+    driver: bridge

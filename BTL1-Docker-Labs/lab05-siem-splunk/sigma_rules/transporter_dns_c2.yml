@@ -1,0 +1,20 @@
+title: TRANSPORTER DNS C2 Tunneling Detection (BTL1 Lab Practice)
+id: 9a7b6c5d-4e3f-2a1b-8c7d-6e5f4a3b2c1d
+status: experimental
+description: Detects high-volume DNS queries to the simulated TRANSPORTER C2 parent domain redhunt.net
+author: BTL1 Student
+date: 2026/12/16
+references:
+    - https://attack.mitre.org/techniques/T1071/004/
+logsource:
+    category: dns
+detection:
+    selection:
+        query|endswith: '.redhunt.net'
+    condition: selection
+falsepositives:
+    - Authorized security testing
+level: high
+tags:
+    - attack.command_and_control
+    - attack.t1071.004

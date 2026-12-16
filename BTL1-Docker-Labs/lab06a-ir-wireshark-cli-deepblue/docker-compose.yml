@@ -1,0 +1,17 @@
+services:
+  ir-workbench:
+    build: ./ir-workbench
+    container_name: btl1-lab06a-ir
+    hostname: btl1-ir
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./evidence:/evidence
+    mem_limit: 512m
+    cpus: 1.5
+    networks:
+      - ir_net
+
+networks:
+  ir_net:
+    driver: bridge

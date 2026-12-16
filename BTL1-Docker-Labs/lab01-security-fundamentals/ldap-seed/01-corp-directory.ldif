@@ -1,0 +1,74 @@
+# Seeded Corporate LDAP Directory simulating Active Directory OUs, Users & Security Groups
+dn: ou=Users,dc=cerulean,dc=local
+objectClass: organizationalUnit
+ou: Users
+
+dn: ou=IT,dc=cerulean,dc=local
+objectClass: organizationalUnit
+ou: IT
+
+dn: ou=Finance,dc=cerulean,dc=local
+objectClass: organizationalUnit
+ou: Finance
+
+dn: ou=SecurityGroups,dc=cerulean,dc=local
+objectClass: organizationalUnit
+ou: SecurityGroups
+
+dn: uid=lily.smith,ou=Finance,dc=cerulean,dc=local
+objectClass: inetOrgPerson
+objectClass: posixAccount
+cn: Lily Smith
+sn: Smith
+givenName: Lily
+uid: lily.smith
+uidNumber: 1001
+gidNumber: 1001
+homeDirectory: /home/lily.smith
+mail: lily.smith@cerulean.local
+title: Senior Financial Analyst
+description: Standard finance user - SID S-1-5-21-381992735-2027095096-2530479061-1001
+userPassword: UserPass123!
+
+dn: uid=markus.parker,ou=IT,dc=cerulean,dc=local
+objectClass: inetOrgPerson
+objectClass: posixAccount
+cn: Markus Parker
+sn: Parker
+givenName: Markus
+uid: markus.parker
+uidNumber: 1002
+gidNumber: 1002
+homeDirectory: /home/markus.parker
+mail: markus.parker@cerulean.local
+title: Systems Administrator
+description: Authorized IT Admin - SID S-1-5-21-381992735-2027095096-2530479061-1002
+userPassword: AdminPass123!
+
+dn: uid=servicee.backup,ou=Users,dc=cerulean,dc=local
+objectClass: inetOrgPerson
+objectClass: posixAccount
+cn: Servicee Backup
+sn: Backup
+givenName: Servicee
+uid: servicee.backup
+uidNumber: 1099
+gidNumber: 1002
+homeDirectory: /home/servicee.backup
+mail: svc.backup@cerulean.local
+title: Unapproved Legacy Service Account
+description: SUSPICIOUS_ROGUE_ACCOUNT - PasswordNeverExpires=True - Added 2026-11-04 03:14 UTC - SID S-1-5-21-381992735-2027095096-2530479061-1099
+userPassword: BackdoorPass99!
+
+dn: cn=SG-IT-FullAccess-Global,ou=SecurityGroups,dc=cerulean,dc=local
+objectClass: groupOfNames
+cn: SG-IT-FullAccess-Global
+description: Domain Admin Equivalent Security Group
+member: uid=markus.parker,ou=IT,dc=cerulean,dc=local
+member: uid=servicee.backup,ou=Users,dc=cerulean,dc=local
+
+dn: cn=SG-Finance-ReadOnly-London,ou=SecurityGroups,dc=cerulean,dc=local
+objectClass: groupOfNames
+cn: SG-Finance-ReadOnly-London
+description: Finance Shared Folder ReadOnly Access
+member: uid=lily.smith,ou=Finance,dc=cerulean,dc=local

@@ -2,6 +2,13 @@
 
 This service provides a FastAPI triage endpoint, an in-memory human-review queue, optional OpenAI-compatible LLM calls, email DNS/WHOIS enrichment, and a browser-based analyst console. The root Compose stack adds a SQLite-backed Splunk-Light connector for pre-LLM investigation and HITL-approved write-back. The console remains a development/demo deployment and is not production-ready for an untrusted network.
 
+## Project layout
+
+- `app.py`, `requirements.txt`, and `test_app.py` implement and test the triage API.
+- [`phishtool/`](./phishtool/) contains the deterministic phishing analysis gateway, Redis queue client, and its [run and test guide](./phishtool/README.md).
+- [`splunk/`](./splunk/) contains the Splunk-Light service and its [integration guide](./splunk/README.md).
+- The Compose file remains at the repository root; run its commands from there.
+
 ## Run locally
 
 ```bash
@@ -54,4 +61,4 @@ Pass normalized data between the triage pipeline and adapters, not vendor SDK re
 - Remove broad network privileges from the container and make enrichment egress configurable.
 - Add connector contract tests, queue/retry tests, and an end-to-end test that proves no write-back occurs without approval.
 
-Run `docker compose up --build -d` from the repository root. Splunk-Light and triage-agent share `internal_net`; the triage container has no direct WAN route. Configure `LLM_BASE_URL` and `LLM_MODEL` for a local OpenAI-compatible service reachable through `host.docker.internal` or another internal address. OpenRouter is not reachable on the default internal-only network. See [SPLUNK-LIGHT.md](../SPLUNK-LIGHT.md) for the API, optional real-Splunk profile, and end-to-end verification.
+Run `docker compose up --build -d` from the repository root. Splunk-Light and triage-agent share `internal_net`; the triage container has no direct WAN route. Configure `LLM_BASE_URL` and `LLM_MODEL` for a local OpenAI-compatible service reachable through `host.docker.internal` or another internal address. OpenRouter is not reachable on the default internal-only network. See the [Splunk-Light guide](./splunk/README.md) for the API, optional real-Splunk profile, and end-to-end verification.

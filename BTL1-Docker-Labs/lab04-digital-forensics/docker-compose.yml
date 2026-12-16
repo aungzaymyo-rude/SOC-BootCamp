@@ -1,0 +1,17 @@
+services:
+  dfir-workbench:
+    build: ./dfir-workbench
+    container_name: btl1-lab04-dfir
+    hostname: btl1-dfir
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./evidence:/evidence
+    mem_limit: 1024m
+    cpus: 2.0
+    networks:
+      - dfir_net
+
+networks:
+  dfir_net:
+    driver: bridge

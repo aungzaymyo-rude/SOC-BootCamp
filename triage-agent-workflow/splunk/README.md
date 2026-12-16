@@ -34,7 +34,7 @@ The email rule matches an external sender with an uncommon TLD. Approved tuning 
 Start the services, then run:
 
 ```sh
-bash splunk-light/verify.sh
+bash triage-agent-workflow/splunk/verify.sh
 ```
 
 The script sends an HEC event, forwards its resulting alert, lets triage query Splunk-Light before LLM reasoning, approves the draft via `approved_all`, and prints the persisted rule tuning. When `SPLUNK_HEC_TOKEN` is configured, export the same token before running it.
@@ -53,6 +53,6 @@ It uses `splunk/splunk:latest` with the requested license/terms variables and ex
 Run tests with:
 
 ```sh
-python -m unittest discover -s splunk-light -p 'test_*.py'
+python -m unittest discover -s triage-agent-workflow/splunk -p 'test_*.py'
 python -m unittest discover -s triage-agent-workflow -p 'test_*.py'
 ```

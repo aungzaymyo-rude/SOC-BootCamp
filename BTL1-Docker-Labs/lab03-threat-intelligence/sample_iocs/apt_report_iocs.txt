@@ -1,0 +1,23 @@
+=== SIMULATED THREAT INTELLIGENCE ADVISORY (FOR MISP FREETEXT IMPORT LAB) ===
+Title: Operation Cerulean Bear - Simulated APT Campaign (TLP:AMBER / PAP:GREEN)
+Date: 2026-11-15
+MITRE ATT&CK: T1566.001, T1059.001, T1071.004, T1003.001
+
+Observed C2 IP Addresses:
+198.51.100.201
+203.0.113.88
+192.0.2.154
+
+Observed Malicious Domains:
+cdn-update-telemetry.invalid
+redhunt-c2-relay.invalid
+secure-login-cerulean.invalid
+
+Observed Phishing Sender Addresses:
+invoice-alert@cdn-update-telemetry.invalid
+hr-verify@secure-login-cerulean.invalid
+
+Observed Malware SHA256 Hashes:
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+44d88612fea8a8f36de82e1278abb02f44d88612fea8a8f36de82e1278abb02f
+9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08

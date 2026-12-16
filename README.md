@@ -1,9 +1,7 @@
 # SOC related labs and projects
 
-## Deterministic Phish Gateway
+## Triage Agent Workflow
 
-See [PHISH-GATEWAY.md](./PHISH-GATEWAY.md) for the containerized FastAPI + Redis analysis gateway, isolated queue client example, and run/test commands.
+The integrated triage agent, phishing analysis gateway, and Splunk-Light service live under [triage-agent-workflow/](./triage-agent-workflow/). Start with its [README](./triage-agent-workflow/README.md) for setup and architecture.
 
-## Splunk-Light & triage integration
-
-See [SPLUNK-LIGHT.md](./SPLUNK-LIGHT.md) for the SQLite-backed HEC/search service, pre-LLM SIEM context, HITL-only rule tuning, Compose wiring, and curl verification.
+Standalone service guides: [PhishTool](./triage-agent-workflow/phishtool/README.md) and [Splunk-Light](./triage-agent-workflow/splunk/README.md).

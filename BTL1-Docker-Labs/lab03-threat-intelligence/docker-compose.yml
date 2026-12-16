@@ -1,0 +1,90 @@
+services:
+  db:
+    image: mariadb:10.11
+    container_name: btl1-lab03-misp-db
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --innodb-buffer-pool-size=256M
+      --max-connections=100
+    volumes:
+      - misp_db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u${MYSQL_USER}", "-p${MYSQL_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    mem_limit: 768m
+    cpus: 1.0
+    networks:
+      - misp_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: btl1-lab03-misp-redis
+    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    mem_limit: 192m
+    cpus: 0.5
+    networks:
+      - misp_net
+
+  misp-core:
+    image: ghcr.io/misp/misp-docker/misp-core:${CORE_RUNNING_TAG:-latest}
+    container_name: btl1-lab03-misp-core
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8443:443"
+      - "8083:80"
+    environment:
+      MYSQL_HOST: ${MYSQL_HOST}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      ADMIN_EMAIL: ${MISP_ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${MISP_ADMIN_PASSWORD}
+      BASEURL: ${MISP_BASEURL}
+      TZ: ${TZ}
+    volumes:
+      - misp_files:/var/www/MISP/app/files
+      - misp_config:/var/www/MISP/app/Config
+      - misp_logs:/var/www/MISP/app/tmp/logs
+    mem_limit: 1536m
+    cpus: 1.5
+    networks:
+      - misp_net
+
+  ti-analyst:
+    build: ./ti-analyst
+    container_name: btl1-lab03-ti-analyst
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./sample_iocs:/iocs:ro
+    mem_limit: 192m
+    cpus: 0.5
+    networks:
+      - misp_net
+
+volumes:
+  misp_db:
+  misp_files:
+  misp_config:
+  misp_logs:
+
+networks:
+  misp_net:
+    driver: bridge

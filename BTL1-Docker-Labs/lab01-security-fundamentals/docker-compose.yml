@@ -1,0 +1,54 @@
+services:
+  btl1-net-analyst:
+    build: ./analyst
+    container_name: btl1-lab01-analyst
+    hostname: btl1-analyst
+    stdin_open: true
+    tty: true
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    mem_limit: 256m
+    cpus: 1.0
+    networks:
+      btl1_net:
+        ipv4_address: 172.28.1.10
+
+  corp-target-server:
+    build: ./target-server
+    container_name: btl1-lab01-target
+    hostname: corp-web01
+    ports:
+      - "8081:80"
+    mem_limit: 192m
+    cpus: 0.5
+    networks:
+      btl1_net:
+        ipv4_address: 172.28.1.20
+
+  corp-ldap-ad:
+    image: osixia/openldap:1.5.0
+    container_name: btl1-lab01-ldap
+    hostname: corp-dc01
+    environment:
+      LDAP_ORGANISATION: "Cerulean Corp"
+      LDAP_DOMAIN: "cerulean.local"
+      LDAP_ADMIN_PASSWORD: "BTL1AdminPassword!"
+      LDAP_TLS: "false"
+    ports:
+      - "389:389"
+    volumes:
+      - ./ldap-seed/01-corp-directory.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/01-corp-directory.ldif:ro
+    command: ["--copy-service"]
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      btl1_net:
+        ipv4_address: 172.28.1.30
+
+networks:
+  btl1_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.1.0/24
