@@ -1,0 +1,26 @@
+From: Billing Team <billing@new-example.invalid>
+To: analyst@example.net
+Reply-To: attacker@reply-example.invalid
+Return-Path: <bounce@new-example.invalid>
+Subject: Invoice review required
+Date: Wed, 16 Dec 2026 08:00:00 +0000
+Message-ID: <sample-001@new-example.invalid>
+X-Originating-IP: 203.0.113.17
+Received: from mail.new-example.invalid (mail.new-example.invalid [203.0.113.17]) by mx.example.net; Wed, 16 Dec 2026 08:00:00 +0000
+Authentication-Results: mx.example.net; spf=fail; dkim=none; dmarc=fail
+Received-SPF: fail (example.net: domain does not designate 203.0.113.17)
+DKIM-Signature: v=1; a=rsa-sha256; d=new-example.invalid; s=mail2026; bh=abc; b=def
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="sample-boundary"
+
+--sample-boundary
+Content-Type: text/plain; charset=utf-8
+
+Please review the invoice at http://127.0.0.1/admin.
+--sample-boundary
+Content-Type: application/octet-stream; name="invoice.pdf.exe"
+Content-Disposition: attachment; filename="invoice.pdf.exe"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA
+--sample-boundary--

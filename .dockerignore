@@ -1,0 +1,11 @@
+.git
+**/__pycache__/
+**/*.py[cod]
+**/.env
+**/.env.*
+!**/.env.example
+Project-1/
+project-2/
+triage-agent-workflow/
+splunk-light/
+tests/

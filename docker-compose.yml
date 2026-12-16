@@ -1,0 +1,154 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis-data:/data
+    networks:
+      - internal_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  phish-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DNS_NAMESERVERS: ${DNS_NAMESERVERS:-1.1.1.1,8.8.8.8}
+      VT_API_KEY: ${VT_API_KEY:-}
+      ABUSEIPDB_API_KEY: ${ABUSEIPDB_API_KEY:-}
+      URLHAUS_ENABLED: ${URLHAUS_ENABLED:-false}
+      URLHAUS_AUTH_KEY: ${URLHAUS_AUTH_KEY:-}
+      PHISH_GATEWAY_API_KEY: ${PHISH_GATEWAY_API_KEY:-}
+      RESULT_TTL_SECONDS: ${RESULT_TTL_SECONDS:-86400}
+      ENABLE_PORT_FORWARDERS: "true"
+    ports:
+      - "127.0.0.1:8010:8010"
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8089:8089"
+      - "127.0.0.1:18000:18000"
+      - "127.0.0.1:18089:18089"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - internal_net
+      - egress_net
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health', timeout=2)"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+
+  ai-agent-client:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "/app/client/queue_example.py"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - internal_net
+    profiles:
+      - examples
+
+  splunk-light:
+    build:
+      context: ./splunk-light
+      dockerfile: Dockerfile
+    environment:
+      SPLUNK_DB_PATH: /app/data/splunk_events.db
+      SPLUNK_HEC_TOKEN: ${SPLUNK_HEC_TOKEN:-}
+      INTERNAL_EMAIL_DOMAINS: ${INTERNAL_EMAIL_DOMAINS:-example.com}
+      TRIAGE_AGENT_URL: http://triage-agent:8000/triage
+    expose:
+      - "8089"
+    volumes:
+      - splunk-light-data:/app/data
+    networks:
+      - internal_net
+    mem_limit: 256m
+    cpus: 0.50
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8089/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  triage-agent:
+    build:
+      context: ./triage-agent-workflow
+      dockerfile: Dockerfile
+    environment:
+      SPLUNK_BASE_URL: ${SPLUNK_BASE_URL:-http://splunk-light:8089}
+      SPLUNK_HEC_TOKEN: ${SPLUNK_HEC_TOKEN:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "8000"
+    depends_on:
+      splunk-light:
+        condition: service_healthy
+    networks:
+      - internal_net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  splunk:
+    image: splunk/splunk:latest
+    profiles:
+      - real-splunk
+    environment:
+      SPLUNK_START_ARGS: --accept-license
+      SPLUNK_GENERAL_TERMS: --accept-sgt-current-at-splunk-com
+      SPLUNK_PASSWORD: ${SPLUNK_PASSWORD:-}
+    expose:
+      - "8000"
+      - "8089"
+    volumes:
+      - splunk-enterprise-data:/opt/splunk/var
+    networks:
+      - internal_net
+
+networks:
+  internal_net:
+    internal: true
+  egress_net:
+    driver: bridge
+
+volumes:
+  redis-data:
+  splunk-light-data:
+  splunk-enterprise-data:

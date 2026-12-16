@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -27,7 +28,7 @@ class HumanReviewTests(unittest.TestCase):
         self.assertIn('id="caseSearch"', response.text)
         self.assertIn('id="pendingCases"', response.text)
         self.assertIn('id="configurationView"', response.text)
-        self.assertIn("SIEM write-back: NOT CONFIGURED", response.text)
+        self.assertIn("SIEM write-back:", response.text)
 
     def test_health_reports_unconfigured_connectors(self):
         response = self.client.get("/health")
@@ -64,6 +65,58 @@ class HumanReviewTests(unittest.TestCase):
         )
         self.assertEqual(duplicate.status_code, 409)
         self.assertEqual(len(CASES_DB[self.case_id]["trace"]), 2)
+
+    def test_siem_context_is_traced_before_llm_and_included_in_case(self):
+        context = {
+            "status": "ok",
+            "query": {"host": "win-3459", "process_name": "svchost.exe"},
+            "events": [{"host": "win-3459", "process_name": "svchost.exe"}],
+            "active_rules": [{"name": "Uncommon Parent-Child Process Relationship"}],
+        }
+        with patch("app.query_splunk_context", new_callable=AsyncMock, return_value=context), patch(
+            "app.LLM_CONFIGURED", False
+        ):
+            response = self.client.post(
+                "/triage",
+                json={
+                    "datasource": "sysmon",
+                    "rule_name": "Uncommon Parent-Child Process Relationship",
+                    "details": {
+                        "host.name": "win-3459",
+                        "process.name": "svchost.exe",
+                        "process.parent.name": "services.exe",
+                        "process.command_line": "svchost.exe -k wsappx -p",
+                    },
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        case = response.json()
+        names = [item["agent"] for item in case["trace"]]
+        self.assertLess(names.index("2.1 Host & Process SIEM Investigation"), names.index("4. OpenAI-compatible LLM Agent"))
+        self.assertEqual(case["siem_context"]["events"][0]["host"], "win-3459")
+        self.assertEqual(case["trace"][1]["output"]["siem_context"]["status"], "ok")
+
+    def test_approved_all_posts_rule_tuning_and_audits_response(self):
+        case = CASES_DB[self.case_id]
+        case["rule_name"] = "Uncommon Parent-Child Process Relationship"
+        case["structured_result"]["rule_tuning"] = {
+            "target_rule": "Uncommon Parent-Child Process Relationship",
+            "tuning_needed": True,
+            "proposed_condition": 'NOT (process.name="svchost.exe" AND process.command_line="*-k wsappx*")',
+        }
+        case["alert"] = {"details": {"alert_id": "alert-123"}}
+        with patch("app.SPLUNK_BASE_URL", "http://splunk-light:8089"), patch(
+            "app.splunk_post", return_value={"status": "UPDATED"}
+        ) as splunk_post:
+            response = self.client.post(
+                f"/cases/{self.case_id}/review",
+                json={"decision": "approved_all", "reviewer": "Tier 2"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(splunk_post.call_count, 2)
+        self.assertIn("/api/rules/Uncommon%20Parent-Child%20Process%20Relationship/tune", splunk_post.call_args_list[0].args[0])
+        self.assertEqual(response.json()["writeback"]["status"], "COMPLETED")
+        self.assertEqual(CASES_DB[self.case_id]["audit_log"][0]["writeback"]["status"], "COMPLETED")
 
 
 if __name__ == "__main__":

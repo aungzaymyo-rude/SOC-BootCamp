@@ -1,18 +1,18 @@
 # Triage Agent
 
-This service currently provides a FastAPI triage endpoint, an in-memory human-review queue, optional OpenAI-compatible LLM calls, basic email DNS/WHOIS enrichment, and a browser-based analyst console. The console is for a development/demo deployment; the service is not production-ready for connection to a live SIEM.
+This service provides a FastAPI triage endpoint, an in-memory human-review queue, optional OpenAI-compatible LLM calls, email DNS/WHOIS enrichment, and a browser-based analyst console. The root Compose stack adds a SQLite-backed Splunk-Light connector for pre-LLM investigation and HITL-approved write-back. The console remains a development/demo deployment and is not production-ready for an untrusted network.
 
 ## Run locally
 
 ```bash
-cd triage-agent
+cd triage-agent-workflow
 python -m pip install -r requirements.txt
 uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
 Open `http://localhost:8000`. The **Configuration** tab reports the active endpoint/model and connector status without exposing secrets. For local inference, set `LLM_BASE_URL` and `LLM_MODEL`; `LLM_API_KEY` is optional when the local endpoint does not require authentication. OpenRouter uses `OPENROUTER_API_KEY` (or `LLM_API_KEY`) and can use `OPENROUTER_BASE_URL` / `OPENROUTER_MODELS`; `LLM_BASE_URL` / `LLM_MODEL` are aliases. The UI can generate a local inference environment snippet, but changes are applied only after setting the triage host environment and recreating the container. Keep credentials in an untracked environment file or a secrets manager; do not commit them.
 
-The connector status page currently reports SIEM ingestion, search, and write-back as `NOT_CONFIGURED`. It does not accept or store connector credentials because no vendor adapters are implemented. An analyst decision is recorded only in the process-local case store; no alert is closed and no detection rule is changed. The case trace and `print_trace.py` report this explicitly.
+When run outside Compose without `SPLUNK_BASE_URL`, SIEM search and write-back report `NOT_CONFIGURED`. With the root Compose stack, the Host & Process investigation queries Splunk-Light before constructing the LLM evidence bundle. Its query, baseline events, rules, and status are recorded in the trace. `approved_all` can apply supported deterministic rule tuning and update a linked alert; `approved_verdict_only` never changes rules or alerts.
 
 Run the focused API regression tests with:
 
@@ -26,11 +26,11 @@ python -m unittest discover -s . -p 'test_*.py'
 | --- | --- | --- |
 | Webhook ingestion (1) | `POST /triage` accepts an alert directly. | Add a dedicated SIEM webhook adapter with authentication/signature verification, schema normalization, request-size limits, and idempotency. |
 | Work dispatch / orchestration (2) | Triage steps run inline in one FastAPI request. | Move slow enrichment and model work to a durable queue with retry/backoff, job status, and bounded worker concurrency. Keep the API responsive under bursts. |
-| SIEM search connector (3–4) | No SIEM client or investigation-query interface is implemented. | Define a connector contract and normalized event/query models first; add vendor-specific adapters separately. Use read-only credentials for investigation. |
+| SIEM search connector (3–4) | Optional Splunk-Light HTTP connector queries host, sender, process and parent-process history before LLM reasoning. | Keep responses bounded, report failures in trace, and treat SIEM records as untrusted evidence. |
 | DNS/WHOIS enrichment (5) | Email sender-domain lookups use system `dig`/`whois` commands. | Put lookups behind an enrichment adapter with strict timeouts, output limits, caching, and an explicit egress policy. |
 | Local inference (6) | The Configuration tab can generate `LLM_BASE_URL` / `LLM_MODEL` settings; explicit OpenAI-compatible endpoints can run without an API key. The default remains OpenRouter. | Enforce a local-only egress policy when required and add endpoint/model integration tests against the selected inference server. |
 | Analyst review (7) | The console supports verdict and tuning decisions. | Add analyst authentication/roles, durable case history, audit retention, and concurrency-safe review updates before exposing it beyond a trusted development network. |
-| SIEM write-back (8) | Review currently changes only the in-memory case; it does not close alerts or publish rules. | Add a separate, least-privilege write-back adapter. Require explicit human approval, validate generated rule changes, use an outbox/idempotency key, and record SIEM responses. |
+| SIEM write-back (8) | Only `approved_all` can send a reviewed rule condition and optional linked-alert update to Splunk-Light; responses are saved in case trace and audit log. | Add reviewer authentication, durable case state, idempotency, and vendor-specific controls before production use. |
 | Queue and case data | Cases live in the process-local `CASES_DB` dictionary. | Replace with durable storage and a shared queue before running multiple workers or containers. Cases and audit history currently disappear on restart. |
 | Container/runtime | Dockerfile runs the API as root; no connector integration or browser automation tests are present. | Run as a non-root user, add readiness/liveness checks and structured logs/metrics, then add connector contract and end-to-end tests. |
 
@@ -54,4 +54,4 @@ Pass normalized data between the triage pipeline and adapters, not vendor SDK re
 - Remove broad network privileges from the container and make enrichment egress configurable.
 - Add connector contract tests, queue/retry tests, and an end-to-end test that proves no write-back occurs without approval.
 
-The SIEM, GPU, and endpoint hosts are external deployment dependencies; this repository currently implements no connector to them.
+Run `docker compose up --build -d` from the repository root. Splunk-Light and triage-agent share `internal_net`; the triage container has no direct WAN route. Configure `LLM_BASE_URL` and `LLM_MODEL` for a local OpenAI-compatible service reachable through `host.docker.internal` or another internal address. OpenRouter is not reachable on the default internal-only network. See [SPLUNK-LIGHT.md](../SPLUNK-LIGHT.md) for the API, optional real-Splunk profile, and end-to-end verification.
