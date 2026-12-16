@@ -1,7 +1,9 @@
+import asyncio
+import hmac
 import json
 import os
 import re
-import subprocess
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -9,7 +11,7 @@ from typing import Any, Dict, List, Literal, Optional
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -30,8 +32,16 @@ except ValueError:
 CUSTOM_LLM_ENDPOINT = EXPLICIT_LLM_BASE_URL and not ENDPOINT_HOST.endswith("openrouter.ai")
 SPLUNK_BASE_URL = os.getenv("SPLUNK_BASE_URL", "").strip().rstrip("/")
 SPLUNK_HEC_TOKEN = os.getenv("SPLUNK_HEC_TOKEN", "").strip()
+PHISHTOOL_URL = os.getenv("PHISHTOOL_URL", "").strip().rstrip("/")
+PHISHTOOL_API_KEY = os.getenv("PHISHTOOL_API_KEY", "").strip()
+TRIAGE_REVIEW_TOKEN = os.getenv("TRIAGE_REVIEW_TOKEN", "").strip()
+PHISHTOOL_POLL_TIMEOUT_SECONDS = max(
+    1, min(300, int(os.getenv("PHISHTOOL_POLL_TIMEOUT_SECONDS", "180")))
+)
 SPLUNK_CONTEXT_MAX_BYTES = 2 * 1024 * 1024
 SPLUNK_CONTEXT_LIMIT = 10
+PHISHTOOL_MAX_JSON_BYTES = 1 * 1024 * 1024
+PHISHTOOL_MAX_RESULT_BYTES = 2 * 1024 * 1024
 
 DEFAULT_CANDIDATE_MODELS = [
     "nvidia/nemotron-3.5-lightning:free",
@@ -56,6 +66,7 @@ CANDIDATE_MODELS = ENV_MODELS if CUSTOM_LLM_ENDPOINT else (
 
 # In-memory HITL case store for Codespaces testing
 CASES_DB: Dict[str, Dict[str, Any]] = {}
+CASES_LOCK = threading.RLock()
 
 
 class AlertPayload(BaseModel):
@@ -70,6 +81,16 @@ class HumanDecisionPayload(BaseModel):
     decision: Literal["approved_all", "approved_verdict_only", "escalated_override"]
     analyst_notes: str = Field(default="", max_length=2000)
     edited_rule_tuning: Optional[str] = Field(default=None, max_length=4000)
+
+
+async def require_review_token(request: Request) -> None:
+    if not TRIAGE_REVIEW_TOKEN:
+        return
+    authorization = request.headers.get("authorization", "")
+    if not authorization.lower().startswith("bearer ") or not hmac.compare_digest(
+        authorization[7:], TRIAGE_REVIEW_TOKEN
+    ):
+        raise HTTPException(status_code=401, detail="A valid Bearer token is required for case review")
 
 
 def is_embedding_model(model_id: str) -> bool:
@@ -89,32 +110,6 @@ def public_llm_endpoint() -> str:
         return urlunsplit((parsed.scheme, host, parsed.path.rstrip("/"), "", ""))
     except ValueError:
         return "Invalid endpoint configuration"
-
-
-def run_cmd(cmd: List[str], timeout: int = 8) -> Dict[str, Any]:
-    start = time.perf_counter()
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        elapsed_ms = round((time.perf_counter() - start) * 1000, 1)
-        out = (res.stdout or "").strip()[:1500]
-        err = (res.stderr or "").strip()[:500]
-        status = "ok" if res.returncode == 0 and out else ("empty" if res.returncode == 0 else "error")
-        return {
-            "command": " ".join(cmd),
-            "status": status,
-            "exit_code": res.returncode,
-            "duration_ms": elapsed_ms,
-            "output": out if out else err or "(empty output)",
-        }
-    except Exception as exc:
-        elapsed_ms = round((time.perf_counter() - start) * 1000, 1)
-        return {
-            "command": " ".join(cmd),
-            "status": "error",
-            "exit_code": None,
-            "duration_ms": elapsed_ms,
-            "output": f"error: {exc}",
-        }
 
 
 async def discover_available_models(client: httpx.AsyncClient) -> Dict[str, Any]:
@@ -264,6 +259,186 @@ async def query_splunk_context(alert: AlertPayload) -> Dict[str, Any]:
         }
 
 
+def _phishtool_payload(alert: AlertPayload) -> dict[str, Any] | None:
+    details = alert.details
+    email_data = details.get("email")
+    source = {**details, **email_data} if isinstance(email_data, dict) else details
+
+    raw_eml = source.get("eml_base64") or source.get("raw_eml_base64")
+    if raw_eml is not None:
+        if not isinstance(raw_eml, str) or not raw_eml:
+            raise ValueError("EML payload must be a non-empty base64 string")
+        if len(raw_eml) > (14 * 1024 * 1024):
+            raise ValueError("Encoded EML exceeds the PhishTool upload limit")
+        return {"eml_base64": raw_eml}
+
+    sender = source.get("sender") or source.get("from") or ""
+    body_text = source.get("body_text") or source.get("content") or source.get("body") or ""
+    body_html = source.get("body_html") or ""
+    urls: list[str] = []
+    for candidate in (source.get("url"), source.get("urls"), source.get("links")):
+        if isinstance(candidate, str):
+            urls.append(candidate)
+        elif isinstance(candidate, list):
+            urls.extend(item for item in candidate if isinstance(item, str))
+    for candidate in (body_text, body_html):
+        if isinstance(candidate, str):
+            urls.extend(re.findall(r"(?i)\bhttps?://[^\s<>\"'`]+", candidate[:100_000]))
+    urls = list(dict.fromkeys(urls))[:100]
+
+    attachments = source.get("attachments")
+    if not isinstance(attachments, list):
+        attachments = []
+    normalized_attachments = []
+    for item in attachments[:100]:
+        if isinstance(item, dict) and isinstance(item.get("content_base64", ""), str):
+            normalized_attachments.append({
+                "filename": str(item.get("filename") or "unnamed")[:255],
+                "mime_type": str(item.get("mime_type") or "application/octet-stream")[:255],
+                "content_base64": item.get("content_base64", ""),
+            })
+
+    domains = source.get("domains")
+    if not isinstance(domains, list):
+        domains = []
+    ips = source.get("ips")
+    if not isinstance(ips, list):
+        ips = []
+    if isinstance(sender, str) and "@" in sender:
+        domains = [*domains, sender.rsplit("@", 1)[-1].strip().rstrip(">")]
+    for candidate in (source.get("domain"), source.get("hostname")):
+        if isinstance(candidate, str):
+            domains.append(candidate)
+    if isinstance(source.get("ip"), str):
+        ips.append(source["ip"])
+    if isinstance(source.get("from"), str):
+        sender = source.get("sender") or source["from"]
+    if isinstance(source.get("to"), list):
+        recipients = ", ".join(str(item) for item in source["to"][:50])
+    else:
+        recipients = source.get("to") or source.get("recipient") or ""
+
+    is_email = alert.datasource.lower() == "email"
+    if not (is_email or urls or normalized_attachments or domains or ips):
+        return None
+
+    payload = {
+        "from": str(sender)[:2048],
+        "to": str(recipients)[:2048],
+        "reply_to": str(source.get("reply_to") or "")[:2048],
+        "return_path": str(source.get("return_path") or "")[:2048],
+        "subject": str(source.get("subject") or "")[:4096],
+        "body_text": str(body_text)[:100_000],
+        "body_html": str(body_html)[:100_000],
+        "attachments": normalized_attachments,
+        "urls": urls,
+        "ips": [item for item in ips if isinstance(item, str)][:100],
+        "domains": [item for item in domains if isinstance(item, str)][:10],
+    }
+    return payload
+
+
+async def query_phishtool(alert: AlertPayload) -> Dict[str, Any]:
+    if not PHISHTOOL_URL:
+        return {"status": "not_configured", "job_id": None, "report": None}
+    try:
+        payload = _phishtool_payload(alert)
+    except ValueError as exc:
+        return {"status": "error", "job_id": None, "error": str(exc), "report": None}
+    if payload is None:
+        return {
+            "status": "skipped_no_indicators",
+            "job_id": None,
+            "message": "No email, EML, attachment, URL, domain, or IP indicators were provided.",
+            "report": None,
+        }
+    if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > PHISHTOOL_MAX_JSON_BYTES:
+        return {
+            "status": "error",
+            "job_id": None,
+            "error": "PhishTool JSON request exceeds its 1 MiB request limit",
+            "report": None,
+        }
+
+    headers = {"Accept": "application/json"}
+    if PHISHTOOL_API_KEY:
+        headers["Authorization"] = f"Bearer {PHISHTOOL_API_KEY}"
+    job_id = None
+    deadline = asyncio.get_running_loop().time() + PHISHTOOL_POLL_TIMEOUT_SECONDS
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=4.0, read=8.0, write=12.0, pool=4.0),
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            response = await client.post(f"{PHISHTOOL_URL}/queue/submit", json=payload, headers=headers)
+            response.raise_for_status()
+            if len(response.content) > 64 * 1024:
+                raise ValueError("PhishTool queue response exceeded 64 KiB")
+            submitted = response.json()
+            job_id = submitted.get("job_id")
+            if not isinstance(job_id, str) or not job_id:
+                raise ValueError("PhishTool did not return a job_id")
+
+            while asyncio.get_running_loop().time() < deadline:
+                async with client.stream(
+                    "GET",
+                    f"{PHISHTOOL_URL}/queue/result/{quote(job_id, safe='')}",
+                    headers=headers,
+                ) as result_response:
+                    if result_response.status_code != 200:
+                        detail = bytearray()
+                        async for chunk in result_response.aiter_bytes():
+                            detail.extend(chunk[:500 - len(detail)])
+                            if len(detail) >= 500:
+                                break
+                        raise httpx.HTTPStatusError(
+                            f"PhishTool result returned HTTP {result_response.status_code}: "
+                            f"{detail.decode('utf-8', 'replace')}",
+                            request=result_response.request,
+                            response=result_response,
+                        )
+                    body = bytearray()
+                    async for chunk in result_response.aiter_bytes():
+                        body.extend(chunk)
+                        if len(body) > PHISHTOOL_MAX_RESULT_BYTES:
+                            raise ValueError("PhishTool report exceeded the 2 MiB response limit")
+                result = json.loads(body)
+                state = result.get("status")
+                if state == "completed":
+                    report = result.get("report")
+                    if not isinstance(report, dict):
+                        raise ValueError("PhishTool returned an invalid report")
+                    return {
+                        "status": "partial" if report.get("analysis", {}).get("status") != "completed" else "ok",
+                        "job_id": job_id,
+                        "report": report,
+                    }
+                if state == "failed":
+                    return {
+                        "status": "error",
+                        "job_id": job_id,
+                        "error": str(result.get("error") or "PhishTool analysis failed")[:500],
+                        "report": None,
+                    }
+                if state not in {"queued", "processing"}:
+                    raise ValueError(f"PhishTool returned unknown job status: {state}")
+                await asyncio.sleep(min(0.5, max(0, deadline - asyncio.get_running_loop().time())))
+        return {
+            "status": "timeout",
+            "job_id": job_id,
+            "error": f"PhishTool job did not finish within {PHISHTOOL_POLL_TIMEOUT_SECONDS} seconds",
+            "report": None,
+        }
+    except (httpx.HTTPError, httpx.InvalidURL, json.JSONDecodeError, ValueError) as exc:
+        return {
+            "status": "error",
+            "job_id": job_id,
+            "error": f"{type(exc).__name__}: {str(exc)[:500]}",
+            "report": None,
+        }
+
+
 def splunk_post(path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     if not SPLUNK_BASE_URL:
         raise RuntimeError("SPLUNK_BASE_URL is not configured")
@@ -377,8 +552,24 @@ def deterministic_structured_triage(
     }
 
 
+def _indicator_present(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value > 0
+    if isinstance(value, (list, dict)):
+        return bool(value)
+    return str(value or "").strip().lower() not in {
+        "", "0", "false", "no", "none", "null", "[]", "{}",
+    }
+
+
 @app.get("/health")
 async def health():
+    splunk_probe, phishtool_probe = await asyncio.gather(
+        _probe_connector(SPLUNK_BASE_URL),
+        _probe_connector(PHISHTOOL_URL),
+    )
     if LLM_CONFIGURED:
         async with httpx.AsyncClient() as client:
             info = await discover_available_models(client)
@@ -408,36 +599,75 @@ async def health():
             {
                 "id": "siem_ingestion",
                 "name": "SIEM alert ingestion",
-                "status": "NOT_CONFIGURED",
-                "details": "Generic POST /triage is available; no authenticated vendor webhook adapter is configured.",
+                "status": "AVAILABLE",
+                "details": "POST /triage is available to the internal Splunk-Light forwarder; no separate vendor webhook adapter is configured.",
             },
             {
                 "id": "siem_search",
                 "name": "SIEM search",
-                "status": "CONFIGURED" if SPLUNK_BASE_URL else "NOT_CONFIGURED",
+                "status": splunk_probe["status"],
                 "details": (
-                    f"Pre-LLM host/process history queries use {SPLUNK_BASE_URL}."
+                    f"{SPLUNK_BASE_URL}: {splunk_probe['details']}"
                     if SPLUNK_BASE_URL else "Set SPLUNK_BASE_URL to enable pre-LLM SIEM investigation queries."
                 ),
             },
             {
                 "id": "siem_writeback",
                 "name": "SIEM write-back",
-                "status": "CONFIGURED" if SPLUNK_BASE_URL else "NOT_CONFIGURED",
+                "status": splunk_probe["status"],
                 "details": (
-                    "approved_all reviews can tune Splunk-Light rules and update linked alerts."
+                    f"approved_all write-back to {SPLUNK_BASE_URL}: {splunk_probe['details']}"
                     if SPLUNK_BASE_URL else "Set SPLUNK_BASE_URL to enable approved_all rule and alert write-back."
                 ),
             },
+            {
+                "id": "phishtool_enrichment",
+                "name": "PhishTool deterministic enrichment",
+                "status": phishtool_probe["status"],
+                "details": (
+                    f"Email/IOC analysis through {PHISHTOOL_URL}: {phishtool_probe['details']}"
+                    if PHISHTOOL_URL else "Set PHISHTOOL_URL to enable deterministic email/IOC enrichment."
+                ),
+            },
         ],
-        "pending_hitl_cases": sum(1 for c in CASES_DB.values() if c["hitl_status"] == "PENDING_HUMAN_REVIEW"),
+        "hitl_review_auth_configured": bool(TRIAGE_REVIEW_TOKEN),
+        "pending_hitl_cases": _pending_review_count(),
     }
 
 
+async def _probe_connector(base_url: str) -> Dict[str, str]:
+    if not base_url:
+        return {"status": "NOT_CONFIGURED", "details": "Base URL is empty."}
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(2.0),
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
+            response = await client.get(f"{base_url}/health")
+        if response.status_code != 200:
+            return {
+                "status": "DISCONNECTED",
+                "details": f"Health endpoint returned HTTP {response.status_code}.",
+            }
+        body = response.json()
+        if not isinstance(body, dict) or body.get("status") != "ok":
+            return {"status": "DISCONNECTED", "details": "Health endpoint returned an unexpected response."}
+        return {"status": "CONNECTED", "details": "Health endpoint responded successfully."}
+    except (httpx.HTTPError, httpx.InvalidURL, json.JSONDecodeError, ValueError) as exc:
+        return {"status": "DISCONNECTED", "details": f"Health probe failed ({type(exc).__name__})."}
+
+
+def _pending_review_count() -> int:
+    with CASES_LOCK:
+        return sum(1 for case in CASES_DB.values() if case["hitl_status"] == "PENDING_HUMAN_REVIEW")
+
+
 @app.get("/cases")
-def list_cases():
-    items = sorted(CASES_DB.values(), key=lambda x: x["created_at"], reverse=True)
-    return {"total": len(items), "cases": items}
+def list_cases(_: None = Depends(require_review_token)):
+    with CASES_LOCK:
+        items = sorted(CASES_DB.values(), key=lambda x: x["created_at"], reverse=True)
+        return {"total": len(items), "cases": items}
 
 
 def perform_splunk_writeback(case: Dict[str, Any], payload: HumanDecisionPayload) -> Dict[str, Any]:
@@ -528,7 +758,16 @@ def perform_splunk_writeback(case: Dict[str, Any], payload: HumanDecisionPayload
 
 
 @app.post("/cases/{case_id}/review")
-def review_case(case_id: str, payload: HumanDecisionPayload):
+def review_case(
+    case_id: str,
+    payload: HumanDecisionPayload,
+    _: None = Depends(require_review_token),
+):
+    with CASES_LOCK:
+        return _review_case_locked(case_id, payload)
+
+
+def _review_case_locked(case_id: str, payload: HumanDecisionPayload):
     if case_id not in CASES_DB:
         raise HTTPException(status_code=404, detail="Case ID not found")
 
@@ -613,11 +852,19 @@ async def triage_alert(alert: AlertPayload):
     })
 
     # 2. Content & Process Sub-Agent
-    attachment_val = str(alert.details.get("attachment", "None")).strip()
-    content_val = str(alert.details.get("content", ""))
+    attachment_val = alert.details.get("attachment", "None")
+    attachment_list = alert.details.get("attachments")
+    content_val = str(
+        alert.details.get("body_text") or alert.details.get("content") or alert.details.get("body") or ""
+    )
+    url_values = alert.details.get("urls") or alert.details.get("url") or alert.details.get("url_count")
     content_out = {
-        "has_link": bool(re.search(r"https?://", content_val, re.IGNORECASE)),
-        "has_attachment": attachment_val.lower() not in ("", "none", "null"),
+        "has_link": bool(re.search(r"https?://", content_val, re.IGNORECASE))
+        or _indicator_present(url_values)
+        or _indicator_present(alert.details.get("has_link")),
+        "has_attachment": _indicator_present(attachment_val)
+        or _indicator_present(attachment_list)
+        or _indicator_present(alert.details.get("has_attachment")),
         "content_length": len(content_val),
         "parent_process": alert.details.get("process.parent.name"),
         "process_name": alert.details.get("process.name"),
@@ -655,37 +902,36 @@ async def triage_alert(alert: AlertPayload):
         "output": siem_context,
     })
 
-    # 3. WHOIS & DNS Sub-Agent
-    enrichment_out: Dict[str, Any] = {}
-    sender = str(alert.details.get("sender", ""))
-    domain = sender.split("@")[-1].strip() if "@" in sender else ""
-
-    if alert.datasource.lower() == "email" and re.match(r"^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$", domain):
-        enrichment_out["mx"] = run_cmd(["dig", "+short", "MX", domain])
-        enrichment_out["txt"] = run_cmd(["dig", "+short", "TXT", domain])
-        enrichment_out["whois"] = run_cmd(["whois", domain])
-        enrich_status = "ok" if any(v["status"] == "ok" for v in enrichment_out.values()) else "partial_or_empty"
-        trace.append({
-            "agent": "3. WHOIS & DNS Sub-Agent",
-            "status": enrich_status,
-            "input": {"domain": domain},
-            "process": "Executed dig MX, dig TXT, and whois lookups on sender domain.",
-            "output": enrichment_out,
-        })
-    else:
-        trace.append({
-            "agent": "3. WHOIS & DNS Sub-Agent",
-            "status": "skipped",
-            "input": {"datasource": alert.datasource, "sender": sender},
-            "process": "Skipped DNS/WHOIS lookup (not an email alert with a valid sender domain).",
-            "output": {},
-        })
+    # External lookups are delegated to the egress-isolated PhishTool service.
+    phishtool_context = await query_phishtool(alert)
+    enrichment_out = (
+        {"phishtool_report": phishtool_context["report"]}
+        if phishtool_context.get("report")
+        else {}
+    )
+    trace.append({
+        "agent": "3. PhishTool Queue Sub-Agent",
+        "status": phishtool_context["status"],
+        "input": {
+            "configured": bool(PHISHTOOL_URL),
+            "datasource": alert.datasource,
+            "sender": alert.details.get("sender"),
+            "queued_job_id": phishtool_context.get("job_id"),
+        },
+        "process": (
+            "Enqueued deterministic PhishTool analysis and polled Redis-backed job results before LLM reasoning."
+            if phishtool_context.get("report")
+            else "Skipped or reported the PhishTool queue result; external lookups run only in the PhishTool service."
+        ),
+        "output": phishtool_context,
+    })
 
     # 4. OpenAI-compatible LLM Agent
     llm_bundle = {
         "alert": alert.model_dump(),
         "content_and_process": content_out,
         "siem_context": siem_context,
+        "phishtool_context": phishtool_context,
         "enrichment": enrichment_out,
     }
 
@@ -870,11 +1116,14 @@ async def triage_alert(alert: AlertPayload):
         "structured_result": structured_result,
         "rule_tuning": rule_tuning_obj,
         "siem_context": siem_context,
+        "phishtool_context": phishtool_context,
         "siem_connector_configured": bool(SPLUNK_BASE_URL),
+        "phishtool_connector_configured": bool(PHISHTOOL_URL),
         "human_review": None,
         "trace": trace,
     }
-    CASES_DB[case_id] = case_record
+    with CASES_LOCK:
+        CASES_DB[case_id] = case_record
     return case_record
 
 
@@ -1067,6 +1316,99 @@ def hitl_console():
       .stat { padding: 10px; }
       .stat strong { font-size: 1.2rem; }
     }
+    body {
+      background-image: radial-gradient(ellipse at 12% -18%, #16344a 0, transparent 38%);
+    }
+    header {
+      box-shadow: 0 8px 28px rgba(0, 0, 0, .18);
+    }
+    header h1 {
+      letter-spacing: -.035em;
+    }
+    .container {
+      max-width: 1600px;
+      gap: 18px;
+    }
+    .card {
+      box-shadow: 0 16px 42px rgba(0, 0, 0, .14);
+    }
+    .case-item {
+      border-color: #263a50;
+      transition: border-color .16s, background .16s, transform .16s;
+    }
+    .case-item:hover {
+      transform: translateY(-1px);
+    }
+    .case-item.active {
+      box-shadow: inset 3px 0 0 var(--accent);
+    }
+    .badge.connected,
+    .badge.available {
+      border: 1px solid #285849;
+      background: #10251f;
+      color: #8ce4ba;
+    }
+    .badge.disconnected,
+    .badge.unavailable {
+      border: 1px solid #713b43;
+      background: #2c1820;
+      color: #ff9da4;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    button.secondary:hover:not(:disabled) {
+      border-color: #4a6783;
+      background: #263c55;
+    }
+    #caseList {
+      max-height: min(60vh, 680px);
+      overflow: auto;
+      scrollbar-color: #344a61 transparent;
+    }
+    #detailPane,
+    #configurationView {
+      min-width: 0;
+    }
+    .connector-card {
+      transition: border-color .15s, background .15s;
+    }
+    .connector-card:hover {
+      border-color: #3a526a;
+      background: #102033;
+    }
+    .step-box details summary {
+      padding: 7px 0;
+    }
+    .writeback-state {
+      line-height: 1.6;
+    }
+    @media (max-width: 600px) {
+      header .actions {
+        width: 100%;
+      }
+      header .actions input {
+        flex: 1 1 180px;
+        margin: 0;
+      }
+      header .actions .badge {
+        order: 2;
+      }
+      header .actions button {
+        flex: 0 0 auto;
+      }
+      .tab-bar {
+        overflow-x: auto;
+      }
+      .case-meta {
+        align-items: flex-start;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1076,6 +1418,7 @@ def hitl_console():
       <h1>SOC Alert Triage</h1>
     </div>
     <div class="actions">
+      <input id="reviewToken" type="password" autocomplete="off" placeholder="HITL review token (if configured)" aria-label="HITL review token" />
       <span id="healthStatus" class="badge">Checking triage service…</span>
       <button class="secondary" onclick="refreshCases()">Refresh queue</button>
     </div>
@@ -1217,6 +1560,14 @@ LLM_MODEL=your-model-name</pre>
     let casesCache = [];
     let selectedCaseId = null;
 
+    function reviewAuthHeaders(contentType = null) {
+      const headers = {};
+      if (contentType) headers["Content-Type"] = contentType;
+      const token = document.getElementById("reviewToken").value;
+      if (token) headers.Authorization = `Bearer ${token}`;
+      return headers;
+    }
+
     function loadSample(key) {
       document.getElementById("alertInput").value = JSON.stringify(SAMPLES[key], null, 2);
     }
@@ -1227,15 +1578,19 @@ LLM_MODEL=your-model-name</pre>
         if (!res.ok) throw new Error(`Health check returned HTTP ${res.status}`);
         const data = await res.json();
         const badge = document.getElementById("healthStatus");
-        const llm = data.llm || {};
-        badge.textContent = !llm.configured
-          ? "LLM not configured"
-          : llm.discovery_status === "ok_live_catalog"
-            ? "LLM endpoint reachable"
-            : "LLM endpoint configured";
+        const siem = (data.connectors || []).find(connector => connector.id === "siem_search");
+        const siemStatus = siem?.status || "NOT_CONFIGURED";
+        badge.textContent = `SIEM ${siemStatus.replaceAll("_", " ")}`;
+        const stateClass = siemStatus === "CONNECTED" || siemStatus === "AVAILABLE"
+          ? "connected"
+          : siemStatus === "DISCONNECTED" ? "disconnected" : "pending";
+        badge.className = `badge ${stateClass}`;
+        badge.title = siem?.details || "SIEM search connector status unavailable.";
         renderConfiguration(data);
       } catch (error) {
-        document.getElementById("healthStatus").textContent = "Triage service unavailable";
+        const badge = document.getElementById("healthStatus");
+        badge.textContent = "Triage service unavailable";
+        badge.className = "badge disconnected";
         showError(error.message);
       }
     }
@@ -1264,7 +1619,7 @@ LLM_MODEL=your-model-name</pre>
           <div class="connector-card">
             <div class="case-meta">
               <strong>${escapeHtml(connector.name)}</strong>
-              <span class="badge pending">${escapeHtml(connector.status)}</span>
+              <span class="badge ${connectorBadgeClass(connector.status)}">${escapeHtml(connector.status)}</span>
             </div>
             <div class="muted" style="margin-top:6px;">${escapeHtml(connector.details)}</div>
           </div>
@@ -1311,7 +1666,7 @@ LLM_MODEL=your-model-name</pre>
 
     async function refreshCases() {
       try {
-        const res = await fetch("/cases");
+        const res = await fetch("/cases", { headers: reviewAuthHeaders() });
         if (!res.ok) throw new Error(`Queue request returned HTTP ${res.status}`);
         const data = await res.json();
         casesCache = data.cases || [];
@@ -1333,6 +1688,12 @@ LLM_MODEL=your-model-name</pre>
     function statusBadgeClass(st) {
       if (String(st).includes("APPROVED")) return "approved";
       if (String(st).includes("ESCALATED")) return "escalated";
+      return "pending";
+    }
+
+    function connectorBadgeClass(st) {
+      if (st === "CONNECTED" || st === "AVAILABLE") return "approved";
+      if (st === "DISCONNECTED") return "escalated";
       return "pending";
     }
 
@@ -1440,7 +1801,7 @@ LLM_MODEL=your-model-name</pre>
         const editedRuleTuning = document.getElementById("editedRuleTuning").value || "";
         const res = await fetch(`/cases/${encodeURIComponent(caseId)}/review`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: reviewAuthHeaders("application/json"),
           body: JSON.stringify({
             reviewer,
             decision,

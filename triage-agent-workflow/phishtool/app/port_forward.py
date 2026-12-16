@@ -4,9 +4,9 @@ import asyncio
 
 FORWARD_TARGETS = {
     8000: ("triage-agent", 8000),
-    8089: ("splunk-light", 8089),
-    18000: ("splunk", 8000),
-    18089: ("splunk", 8089),
+    8089: ("splunk", 8089),
+    18000: ("splunk-enterprise", 8000),
+    18089: ("splunk-enterprise", 8089),
 }
 MAX_FORWARDED_CONNECTIONS = asyncio.Semaphore(128)
 CONNECT_TIMEOUT_SECONDS = 5

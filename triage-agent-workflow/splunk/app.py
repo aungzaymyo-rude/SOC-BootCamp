@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 DB_PATH = Path(os.getenv("SPLUNK_DB_PATH", "data/splunk_events.db"))
@@ -21,6 +22,9 @@ MAX_HEC_BODY_BYTES = 512 * 1024
 MAX_SEARCH_LIMIT = 100
 MAX_TRIAGE_EVENTS = 25
 TRIAGE_AGENT_URL = os.getenv("TRIAGE_AGENT_URL", "http://triage-agent:8000/triage")
+TRIAGE_FORWARD_TIMEOUT_SECONDS = max(
+    10.0, min(600.0, float(os.getenv("TRIAGE_FORWARD_TIMEOUT_SECONDS", "480")))
+)
 
 EMAIL_RULE = "External Sender + Unusual TLD"
 PROCESS_RULE = "Uncommon Parent-Child Process Relationship"
@@ -487,6 +491,116 @@ def health():
     }
 
 
+@app.get("/", response_class=HTMLResponse)
+def browser_console():
+    return """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0a111c"><title>Splunk-Light | SOC Telemetry</title><style>
+:root{color-scheme:dark;--bg:#0a111c;--surface:#101a28;--surface-2:#142131;--soft:#0d1724;--line:#263648;--line-2:#35495f;--text:#edf4fb;--muted:#94a6b8;--faint:#6f8296;--cyan:#5eead4;--blue:#8ab4ff;--green:#61d6a5;--amber:#f4c66b;--red:#ff7f87;--radius:13px}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:82px}body{margin:0;min-width:320px;background:radial-gradient(ellipse at 82% -15%,#173047 0,transparent 35%),var(--bg);color:var(--text);font:14px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}button,input,select{font:inherit}a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
+.topbar{height:66px;position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:15px;padding:0 clamp(16px,4vw,54px);border-bottom:1px solid var(--line);background:#0a111ce8;backdrop-filter:blur(16px)}.brand{display:flex;align-items:center;gap:11px}.brand-mark{width:35px;height:35px;display:grid;place-items:center;border:1px solid #3c726d;border-radius:10px;background:#12312f;color:var(--cyan);font-size:11px;font-weight:900}.brand-title{font-weight:780}.brand-sub{display:block;color:var(--muted);font-size:10px}.top-actions{display:flex;align-items:center;gap:8px}.state{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.04em}.dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}.state.ok .dot{background:var(--green);box-shadow:0 0 9px #61d6a577}.state.error .dot{background:var(--red)}
+main{width:min(1480px,100%);margin:0 auto;padding:28px clamp(16px,4vw,54px) 48px}.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin:8px 0 22px}.eyebrow{color:var(--cyan);font-size:10px;font-weight:850;letter-spacing:.15em;text-transform:uppercase}h1{margin:5px 0;font-size:clamp(25px,3vw,34px);line-height:1.15;letter-spacing:-.035em}.heading p{margin:0;color:var(--muted);font-size:12px}.heading-actions{display:flex;align-items:center;gap:8px}.button,button{padding:9px 13px;border:1px solid var(--line-2);border-radius:8px;background:#1b2b3c;color:var(--text);font-size:12px;font-weight:750;cursor:pointer}.button-primary{border-color:transparent;background:var(--cyan);color:#06241f}.button:hover:not(:disabled){filter:brightness(1.1)}button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+.overview{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.metric{padding:15px 17px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(145deg,#132233,#101a28 75%)}.metric-label{color:var(--muted);font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase}.metric-value{display:block;margin:6px 0;font-size:27px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}.metric-note{color:var(--faint);font-size:10px}.metric.open .metric-value{color:var(--amber)}.metric.enabled .metric-value{color:var(--green)}.metric.event .metric-value{color:var(--blue)}
+.panel{margin-top:15px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(155deg,#121f2e,#101a28 70%);overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}.panel-head h2{margin:0;font-size:14px}.panel-head p{margin:3px 0 0;color:var(--muted);font-size:11px}.panel-body{padding:16px 18px}.token-input,.filter-control{min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--text);font-size:12px}.token-input{width:min(250px,40vw)}.filter-form{display:grid;grid-template-columns:repeat(5,minmax(100px,1fr)) auto;gap:8px;align-items:end}.filter-form label{display:block;color:var(--muted);font-size:10px}.filter-control{display:block;width:100%;margin-top:4px}.hint{margin-top:9px;color:var(--faint);font-size:10px}.feedback{min-height:18px;color:var(--muted);font-size:11px}.feedback.error{color:var(--red)}.feedback.success{color:var(--green)}
+.table-wrap{overflow:auto}.data-table{width:100%;border-collapse:collapse;white-space:nowrap}.data-table th{padding:10px 12px;border-bottom:1px solid var(--line);color:var(--faint);font-size:9px;letter-spacing:.1em;text-align:left;text-transform:uppercase}.data-table td{padding:11px 12px;border-bottom:1px solid #203044;color:#cbd6e2;font-size:11px;vertical-align:top}.data-table tbody tr:hover{background:#ffffff06}.data-table tbody tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.host{color:var(--text);font-weight:700}.tag{display:inline-block;padding:3px 7px;border:1px solid var(--line-2);border-radius:999px;color:var(--muted);font-size:9px}.tag.open{border-color:#665730;background:#352d1d;color:#f3d48a}.tag.closed{border-color:#285849;background:#10251f;color:#8ce4ba}.tag.enabled{border-color:#285849;background:#10251f;color:#8ce4ba}.tag.disabled{background:#202b39;color:#9eacba}.event-details{min-width:260px;max-width:540px;white-space:normal}.event-details summary{color:var(--blue);cursor:pointer}.event-details pre,.rule-tuning{max-height:280px;overflow:auto;margin:8px 0 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:#09121d;color:#c7d5e4;font:10px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;padding:15px}.rule-card{padding:14px;border:1px solid var(--line);border-radius:11px;background:var(--soft)}.rule-title{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.rule-title h3{margin:0;font-size:12px}.rule-card p{color:var(--muted);font-size:11px}.empty{padding:28px!important;color:var(--muted)!important;text-align:center}.footer{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);color:var(--faint);font-size:10px}
+@media(max-width:1000px){.filter-form{grid-template-columns:repeat(3,minmax(0,1fr))}.overview{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.topbar{height:auto;min-height:62px;padding:10px 14px}.brand-sub{display:none}.top-actions{gap:5px}.heading{align-items:flex-start;flex-direction:column}.heading-actions{width:100%;justify-content:space-between}.panel-head{align-items:flex-start;flex-direction:column}.panel-body{padding:14px}.filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}.rule-grid{grid-template-columns:1fr;padding:12px}.overview{gap:8px}.metric{padding:12px}.metric-value{font-size:23px}.token-input{width:160px}.data-table td,.data-table th{padding:9px}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body>
+<header class="topbar"><div class="brand"><div class="brand-mark" aria-hidden="true">SL</div><div><span class="brand-title">Splunk-Light</span><span class="brand-sub">SOC telemetry &amp; detection console</span></div></div>
+<div class="top-actions"><span id="connectionState" class="state"><i class="dot"></i><span>Connecting</span></span><a class="button" href="/docs">API reference</a></div></header>
+<main>
+<div class="heading"><div><div class="eyebrow">Security operations · SIEM compatibility layer</div><h1>Telemetry overview</h1><p>Search ingested events, review generated detections, and inspect active rule configuration.</p></div>
+<div class="heading-actions"><input class="token-input" id="token" type="password" autocomplete="off" placeholder="HEC/API token" aria-label="Splunk HEC API token"><button class="button-primary" id="refresh" type="button">↻ &nbsp;Refresh data</button></div></div>
+<section class="overview" aria-label="SIEM overview">
+<article class="metric event"><div class="metric-label">Events matching query</div><strong class="metric-value" id="eventCount">—</strong><div class="metric-note" id="eventWindow">Last 7 days</div></article>
+<article class="metric open"><div class="metric-label">Open alerts</div><strong class="metric-value" id="openAlertCount">—</strong><div class="metric-note">Needs investigation</div></article>
+<article class="metric"><div class="metric-label">Alert records</div><strong class="metric-value" id="alertCount">—</strong><div class="metric-note">Latest 100 stored alerts</div></article>
+<article class="metric enabled"><div class="metric-label">Active detections</div><strong class="metric-value" id="ruleCount">—</strong><div class="metric-note">Enabled rules</div></article>
+</section>
+<section class="panel"><div class="panel-head"><div><h2>Event search</h2><p>Filter historical telemetry by host, sender, or process context.</p></div><div id="updated" class="feedback" role="status" aria-live="polite">Waiting for first refresh…</div></div>
+<div class="panel-body"><form id="filters" class="filter-form">
+<label>Host<input class="filter-control" name="host" placeholder="e.g. win-3459"></label>
+<label>Sender<input class="filter-control" name="sender" placeholder="email address"></label>
+<label>Process<input class="filter-control" name="process_name" placeholder="svchost.exe"></label>
+<label>Parent process<input class="filter-control" name="parent_process" placeholder="services.exe"></label>
+<label>Time window<select class="filter-control" name="since_hours"><option value="24">24 hours</option><option value="168" selected>7 days</option><option value="720">30 days</option></select></label>
+<button class="button-primary" type="submit">Search events</button></form>
+<div class="hint">Search is read-only. Event payload details remain collapsed until opened.</div><div id="feedback" class="feedback" role="status" aria-live="polite"></div></div>
+<div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Host</th><th>Source / type</th><th>Sender / process</th><th>Event evidence</th></tr></thead><tbody id="events"><tr><td class="empty" colspan="5">Loading telemetry…</td></tr></tbody></table></div></section>
+<section class="panel"><div class="panel-head"><div><h2>Detection alerts</h2><p>Alerts created by deterministic rules at event-ingest time.</p></div></div>
+<div class="table-wrap"><table class="data-table"><thead><tr><th>Status</th><th>Rule</th><th>Host</th><th>Created</th><th>Alert ID</th></tr></thead><tbody id="alerts"><tr><td class="empty" colspan="5">Loading alerts…</td></tr></tbody></table></div></section>
+<section class="panel"><div class="panel-head"><div><h2>Detection rules</h2><p>Approved tuning is applied by the triage HITL workflow; proposals are not executed as SPL.</p></div><a href="/services/saved/searches">Saved search API</a></div><div id="rules" class="rule-grid"><div class="empty">Loading rules…</div></div></section>
+<footer class="footer">Splunk-Light is a lightweight REST/HEC compatibility service, not the official Splunk Web UI. Use <a href="/docs">OpenAPI docs</a> for ingestion, search, alert status, and approved rule write-back. Data refreshes automatically every 30 seconds.</footer>
+</main><script>
+const token=document.getElementById('token'),feedback=document.getElementById('feedback');
+let loading=false;
+function headers(){return token.value.trim()?{Authorization:'Splunk '+token.value.trim()}:{};}
+async function getJson(url){const response=await fetch(url,{headers:headers()});let data={};try{data=await response.json();}catch(_){}if(!response.ok)throw new Error(data.detail||`Request failed (HTTP ${response.status})`);return data;}
+function text(parent,tag,className,value){const node=document.createElement(tag);if(className)node.className=className;node.textContent=value??'—';parent.append(node);return node;}
+function formatTime(value){if(!value)return'—';const date=new Date(value);return Number.isNaN(date.getTime())?value:date.toLocaleString();}
+function emptyRow(body,message,columns){body.replaceChildren();const row=document.createElement('tr');const cell=text(row,'td','empty',message);cell.colSpan=columns;body.append(row);}
+function renderEvents(data){
+ const body=document.getElementById('events');body.replaceChildren();
+ if(!data.events?.length){emptyRow(body,'No events match these filters. Try broadening the time window or removing a filter.',5);return;}
+ for(const event of data.events){
+  const row=document.createElement('tr');text(row,'td','',formatTime(event.time));text(row,'td','host',event.host||'—');
+  text(row,'td','',`${event.source||'—'} · ${event.sourcetype||'—'}`);
+  text(row,'td','',event.sender||[event.process_name,event.parent_process?`parent: ${event.parent_process}`:null].filter(Boolean).join(' · ')||'—');
+  const cell=document.createElement('td'),details=document.createElement('details');details.className='event-details';text(details,'summary','',`Inspect event #${event.event_id}`);
+  text(details,'pre','',JSON.stringify(event.event,null,2));cell.append(details);row.append(cell);body.append(row);
+ }
+}
+function renderAlerts(items){
+ const body=document.getElementById('alerts');body.replaceChildren();
+ if(!items.length){emptyRow(body,'No alerts have been generated yet.',5);return;}
+ for(const alert of items){
+  const row=document.createElement('tr'),statusCell=document.createElement('td');
+  text(statusCell,'span',`tag ${alert.status==='OPEN'?'open':'closed'}`,alert.status);row.append(statusCell);
+  text(row,'td','',alert.rule_name);text(row,'td','host',alert.host||'—');text(row,'td','',formatTime(alert.created_at));
+  const id=text(row,'td','mono',alert.alert_id);id.title=alert.alert_id;body.append(row);
+ }
+}
+function renderRules(items){
+ const root=document.getElementById('rules');root.replaceChildren();
+ if(!items.length){text(root,'div','empty','No detection rules are configured.');return;}
+ for(const rule of items){
+  const card=document.createElement('article');card.className='rule-card';const heading=document.createElement('div');heading.className='rule-title';
+  text(heading,'h3','',rule.name);text(heading,'span',`tag ${rule.enabled?'enabled':'disabled'}`,rule.enabled?'ENABLED':'DISABLED');card.append(heading);
+  text(card,'p','',rule.description||'Deterministic detection rule.');
+  const tuning=document.createElement('details');text(tuning,'summary','','View active tuning');text(tuning,'pre','rule-tuning',JSON.stringify({tuning:rule.tuning,proposed_condition:rule.proposed_condition,updated_at:rule.updated_at},null,2));card.append(tuning);root.append(card);
+ }
+}
+async function loadDashboard(){
+ if(loading)return;loading=true;document.getElementById('refresh').disabled=true;feedback.className='feedback';feedback.textContent='Loading SIEM data…';
+ try{
+  const form=new FormData(document.getElementById('filters'));const params=new URLSearchParams();
+  for(const [key,value] of form.entries())if(value)params.set(key,value);
+  params.set('limit','100');
+  const [health,events,rules,alerts]=await Promise.all([
+   fetch('/health').then(async response=>{if(!response.ok)throw new Error('Health check failed');return response.json();}),
+   getJson('/api/events/search?'+params.toString()),getJson('/api/rules'),getJson('/api/alerts'),
+  ]);
+  const eventItems=events.events||[],ruleItems=rules.rules||[],alertItems=alerts.alerts||[];
+  document.getElementById('eventCount').textContent=events.total??eventItems.length;
+  document.getElementById('eventWindow').textContent=`Matching records · ${form.get('since_hours')}h window`;
+  document.getElementById('openAlertCount').textContent=alertItems.filter(alert=>alert.status==='OPEN').length;
+  document.getElementById('alertCount').textContent=alertItems.length;
+  document.getElementById('ruleCount').textContent=ruleItems.filter(rule=>rule.enabled).length;
+  renderEvents(events);renderAlerts(alertItems);renderRules(ruleItems);
+  const state=document.getElementById('connectionState');state.className='state ok';state.lastElementChild.textContent=`${health.events??'SIEM'} events available`;
+  document.getElementById('updated').textContent=`Updated ${new Date().toLocaleTimeString()}`;
+  feedback.textContent='';
+ }catch(error){
+  feedback.textContent=`Could not load SIEM data: ${error.message}. Check the token and service health.`;feedback.className='feedback error';
+  const state=document.getElementById('connectionState');state.className='state error';state.lastElementChild.textContent='API disconnected';
+ }finally{loading=false;document.getElementById('refresh').disabled=false;}
+}
+document.getElementById('refresh').addEventListener('click',loadDashboard);
+document.getElementById('filters').addEventListener('submit',event=>{event.preventDefault();loadDashboard();});
+token.addEventListener('change',loadDashboard);
+loadDashboard();setInterval(loadDashboard,30000);
+</script></body></html>"""
+
+
 @app.post("/services/collector/event", dependencies=[Depends(require_token)])
 async def hec_event(request: Request):
     raw = await _read_limited_body(request)
@@ -785,7 +899,11 @@ async def forward_alert(alert_id: str):
         row["event_time"],
     )
     try:
-        async with httpx.AsyncClient(timeout=35, follow_redirects=False, trust_env=False) as client:
+        async with httpx.AsyncClient(
+            timeout=TRIAGE_FORWARD_TIMEOUT_SECONDS,
+            follow_redirects=False,
+            trust_env=False,
+        ) as client:
             response = await client.post(TRIAGE_AGENT_URL, json=alert_payload)
             response.raise_for_status()
             result = response.json()

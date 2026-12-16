@@ -23,6 +23,16 @@ class SplunkLightTests(unittest.TestCase):
         self.db_path_patch.stop()
         self.temp_dir.cleanup()
 
+    def test_soc_console_renders_search_and_detection_views(self):
+        response = self.client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('id="eventCount"', response.text)
+        self.assertIn('id="filters"', response.text)
+        self.assertIn('id="events"', response.text)
+        self.assertIn('id="alerts"', response.text)
+        self.assertIn('id="rules"', response.text)
+
     def test_seed_data_and_process_host_search(self):
         response = self.client.get(
             "/api/events/search",

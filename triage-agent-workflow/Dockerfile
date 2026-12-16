@@ -3,14 +3,6 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# Install DNS & WHOIS CLI tools used by triage/enrichment steps
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    whois \
-    dnsutils \
-    ca-certificates \
-    curl \
- && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 
 COPY requirements.txt .

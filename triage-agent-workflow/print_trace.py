@@ -23,6 +23,24 @@ for step in data.get("trace", []):
     out = step.get("output") or {}
     if "attempts" in out:
         print("  model attempts:", out["attempts"])
+    elif "report" in out:
+        report = out.get("report") or {}
+        risk = report.get("risk") or {}
+        print("  PhishTool job:", out.get("job_id"), "| status:", out.get("status"))
+        print(
+            "  risk:",
+            risk.get("score"),
+            risk.get("severity"),
+            "| triggered rules:",
+            [rule.get("rule") for rule in risk.get("triggered_rules", [])],
+        )
+    elif "active_rules" in out and "events" in out:
+        print(
+            "  SIEM events:",
+            len(out.get("events", [])),
+            "| matching rules:",
+            len(out.get("active_rules", [])),
+        )
     elif isinstance(out, dict):
         print("  output keys:", list(out.keys()))
 

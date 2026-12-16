@@ -1,60 +1,121 @@
-# phish-gateway
+# PhishTool Gateway
 
 Deterministic email and observable analysis with a FastAPI sync API and Redis-backed queue. No language model runs in this service. The gateway is the only container attached to both networks; Redis and the example agent have no WAN route.
 
-Run the following commands from the repository root.
+Run commands from the repository root.
 
-## Run
+## Start, verify, and stop
+
+Build and start all services:
 
 ```sh
 docker compose up --build -d
-curl -sS http://127.0.0.1:8010/health
-curl -sS -F 'file=@triage-agent-workflow/phishtool/sample_test.eml' http://127.0.0.1:8010/analyze/eml
+docker compose ps
+curl -fsS http://127.0.0.1:8010/health
+curl -fsS http://127.0.0.1:8089/health
+curl -fsS http://127.0.0.1:8000/health
 ```
 
-For a protected deployment, set `PHISH_GATEWAY_API_KEY` in the environment (or a protected Compose env file); use `Authorization: Bearer <key>` on analysis and queue API requests. Published ports bind to host loopback only. Do not expose them directly to an untrusted network. `/health` and the UI shell are unauthenticated and expose no report data.
+Open the PhishTool queue/analysis console at `http://localhost:8010/` and its API docs at `http://localhost:8010/docs`. In GitHub Codespaces, forward port `8010` from the **Ports** tab and keep it Private. The Splunk-Light console is on port `8089`; triage/HITL is on port `8000`.
 
-Compose starts Redis on `internal_net`, and `phish-gateway` on both `internal_net` and `egress_net`. The network is declared `internal: true`, so containers such as the example agent have no external route. Only the gateway performs DNS, WHOIS, URL HEAD, or optional threat-feed requests. It also provides fixed TCP forwards for the internal triage and Splunk-Light APIs on host ports 8000 and 8089; these are not general-purpose proxies, and the backend services remain on the internal network. The gateway uses explicit public DNS resolvers (default `1.1.1.1,8.8.8.8`; configure via `DNS_NAMESERVERS` if required by policy). Pin DNS answers to the checked public IP when probing redirect targets; private, loopback, link-local, reserved, and non-global destinations are blocked. Only standard HTTP(S) ports are permitted. Requests use HEAD, do not automatically follow redirects, and stop after three redirects.
-
-## Interfaces
-
-* `GET /health`
-* `POST /analyze/eml` — multipart field `file`, `.eml`, maximum 10 MiB.
-* `POST /analyze/json` — JSON email data (`from`, `to`, `reply_to`, `return_path`, `subject`, `body_text`, `body_html`, `attachments`, `urls`, `ips`, `domains`) or `raw_eml_base64`.
-* `POST /queue/submit` — multipart `.eml` upload or JSON; returns `job_id`.
-* `GET /queue/result/{job_id}` — `queued`, `processing`, `completed`, or `failed`, with the full report on completion.
-
-Queued jobs are stored under `phish_job:<job_id>`, queued as IDs on `phish_enrichment_queue`, and reported at `phish_result:<job_id>`. The integrated consumer runs in the gateway process. Results expire after `RESULT_TTL_SECONDS` (default 24 hours). Redis is not published to the host.
-
-For an HTTP queue submission:
+Stop containers without deleting data:
 
 ```sh
-curl -sS -F 'file=@triage-agent-workflow/phishtool/sample_test.eml' http://127.0.0.1:8010/queue/submit
-curl -sS http://127.0.0.1:8010/queue/result/<job_id>
+docker compose stop
 ```
 
-To run the internal-only Redis client example (no HTTP/WAN access):
+To remove containers and the default network while preserving named Redis/Splunk data volumes:
+
+```sh
+docker compose down
+```
+
+Restart with `docker compose up -d`. **Do not use `docker compose down -v`** unless you intentionally want to permanently delete queued state, queue counters/history, Splunk events, and optional Splunk data. `docker compose logs -f phishtool redis` shows service logs; use Ctrl-C to stop following logs.
+
+## Queue monitoring and job history
+
+The SOC workbench at `/` supports drag-and-drop `.eml` intake for immediate analysis or asynchronous queue submission. Its queue dashboard refreshes metrics every 10 seconds, shows queued and processing counts, completed/failed totals and up to 100 recent job records, and filters jobs by ID/type/status. Selecting a job opens a readable risk summary, stage-by-stage timings, tools, network/reputation status, and the complete report; raw JSON is available on demand. It explicitly reports that no shell commands or subprocesses were executed.
+
+The same information is available to scripts and agents:
+
+```sh
+curl -fsS http://127.0.0.1:8010/queue/stats
+curl -fsS 'http://127.0.0.1:8010/queue/history?limit=20'
+curl -fsS http://127.0.0.1:8010/queue/result/JOB_ID
+```
+
+Submit an email, then poll its result:
+
+```sh
+JOB_ID=$(curl -fsS -F 'file=@triage-agent-workflow/phishtool/sample_test.eml' \
+  http://127.0.0.1:8010/queue/submit | python -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
+echo "$JOB_ID"
+curl -fsS "http://127.0.0.1:8010/queue/result/$JOB_ID"
+curl -fsS http://127.0.0.1:8010/queue/stats
+```
+
+For JSON email/observable data:
+
+```sh
+curl -fsS -H 'Content-Type: application/json' \
+  -d '{"from":"sender@example.invalid","subject":"Review this","body_text":"Visit https://example.invalid/login"}' \
+  http://127.0.0.1:8010/queue/submit
+```
+
+Queue jobs use `phish_enrichment_queue` for ready IDs and `phish_enrichment_processing` for in-progress IDs. Results and payloads are stored at `phish_result:<job_id>` and `phish_job:<job_id>`. The integrated consumer uses Redis `BLMOVE`; on gateway restart, interrupted jobs are requeued, and completed/failed results are not processed again. Queue counters persist in Redis. On first instrumented startup, retained legacy result keys are indexed and terminal counts are reconciled once; expired results cannot be counted retroactively, and legacy reports cannot gain execution details that were not recorded at the time. Job results expire after `RESULT_TTL_SECONDS` (default 24 hours); the sorted history index is capped at 5,000 IDs, and expired result entries are shown as `expired`.
+
+Execution records list deterministic analysis stages, durations, in-process tools/libraries, DNS/WHOIS and URL probe counts, and configured reputation providers. Network lookups are not shell commands. `commands_executed` is always empty because the worker does not launch a shell or subprocess. A failed stage/job and its error are visible; a missing result after expiry is not represented as a successful analysis.
+
+To enqueue from the isolated agent-side Redis client example (no HTTP/WAN access):
 
 ```sh
 docker compose --profile examples run --rm ai-agent-client
 ```
 
-It enqueues the sample EML directly into Redis and polls `phish_result:<job_id>`. Adapt [client/queue_example.py](./client/queue_example.py) for an agent in the same isolated network.
+## API reference
 
-Optional deterministic reputation adapters are enabled with `VT_API_KEY`, `ABUSEIPDB_API_KEY`, or `URLHAUS_ENABLED=true` (and `URLHAUS_AUTH_KEY` where required). Unconfigured sources are reported as `skipped_unconfigured`; provider failures are reported explicitly and do not erase local analysis.
+* `GET /health`
+* `POST /analyze/eml` — multipart field `file`, `.eml`, maximum 10 MiB.
+* `POST /analyze/json` — JSON email data (`from`, `to`, `reply_to`, `return_path`, `subject`, `body_text`, `body_html`, `attachments`, `urls`, `ips`, `domains`) or `raw_eml_base64`.
+* `POST /queue/submit` — multipart `.eml` or JSON; returns `job_id`.
+* `GET /queue/result/{job_id}` — `queued`, `processing`, `completed`, or `failed`, with the full report on completion.
+* `GET /queue/stats` — ready/processing counts, terminal totals, worker state, and history retention.
+* `GET /queue/history?limit=20` — recent job summaries and execution metadata; `limit` is 1–100.
 
-## Safety and output
+`/health` is unauthenticated and reports dependency readiness. If `PHISH_GATEWAY_API_KEY` is configured, the analysis and queue endpoints require `Authorization: Bearer <key>`. The root Compose file maps `PHISHTOOL_API_KEY` from its `.env` into the container's `PHISH_GATEWAY_API_KEY`. For a protected gateway, keep that value in an untracked Compose `.env` file or secrets manager and use the same key in the browser's Bearer-key field. The root Compose file binds published ports to host loopback; do not expose them directly to an untrusted network.
 
-The parser uses Python's email package and never renders HTML or executes attachment content. EML and JSON payloads, individual attachments, total attachment bytes, candidate URL count, redirect probes (10 per message), domain lookups (5 per message), and per-provider reputation targets (10 per indicator type) are bounded. All extracted URLs are reported; probes omitted by a cap are marked `skipped_limit`. Redirect connections are made to validated public IPs directly to mitigate DNS rebinding. Untrusted email strings are control/bidi cleaned and HTML-escaped. Body content is analyzed for indicators but omitted from reports; URLs and IPs are defanged. These transforms help preserve the data boundary but are not a substitute for treating all report values as untrusted in downstream prompts and interfaces.
+## Network and analysis safety
 
-DNS and WHOIS are time-varying external data, so results can change between runs. The scoring algorithm and rule weights are deterministic for the same report inputs; DNS/WHOIS/enrichment status is included in each report. A lookup error is visible as a per-stage or per-record error, not interpreted as a clean result.
+Compose places Redis and the example agent on `internal_net` (`internal: true`); PhishTool is the only service on both `internal_net` and `egress_net`. The triage agent does not have direct WAN access. Only the PhishTool gateway performs DNS, WHOIS, URL HEAD, or optional threat-feed requests. The gateway also provides fixed TCP forwards for browser inspection; these are not general-purpose proxies.
 
-The API key is optional for local bring-up; configure it before using the gateway in a shared environment. Keep API keys in a secrets manager or untracked environment file. Do not commit credentials.
+The parser uses Python's email package and never renders HTML or executes attachment content. EML and JSON payloads, attachments, candidate URLs, redirect probes (10 per message), domain lookups (5 per message), and per-provider reputation targets are bounded. Redirect targets are pinned to a validated public IP; private, loopback, link-local, reserved, and non-global destinations are blocked. Only standard HTTP(S) ports are permitted. Requests use HEAD, do not automatically follow redirects, and stop after three redirects.
+
+Untrusted email strings are control/bidi cleaned and HTML-escaped. Body content is analyzed for indicators but omitted from reports; URLs and IPs are defanged. Treat report values as untrusted evidence in downstream prompts and interfaces. DNS and WHOIS are time-varying external data; the scoring rules are deterministic for the same inputs, and lookup failures are reported explicitly rather than treated as clean results.
+
+Optional reputation adapters use `VT_API_KEY`, `ABUSEIPDB_API_KEY`, or `URLHAUS_ENABLED=true` (and `URLHAUS_AUTH_KEY` where required). Unconfigured providers are marked `skipped_unconfigured`.
+
+## SIEM connector status and end-to-end check
+
+The triage console's connector panel now probes the actual `/health` endpoint of configured Splunk-Light and PhishTool URLs. `CONNECTED` means the service responded successfully, `DISCONNECTED` means a configured service failed its probe, and `NOT_CONFIGURED` means its base URL is empty. The SIEM ingestion row is `AVAILABLE` because the internal Splunk-Light forwarder can POST to `/triage`; it is not a separate vendor webhook adapter.
+
+Check all connector statuses directly:
+
+```sh
+curl -fsS http://127.0.0.1:8000/health
+docker compose logs --tail=100 triage-agent splunk-light phishtool
+```
+
+For end-to-end HEC ingestion → SIEM alert forwarding → pre-LLM SIEM/PhishTool context → HITL approval → rule write-back:
+
+```sh
+bash triage-agent-workflow/splunk/verify.sh
+```
+
+Set the same `SPLUNK_HEC_TOKEN`, `PHISHTOOL_API_KEY`, and `TRIAGE_REVIEW_TOKEN` in the shell when those protections are enabled. The script's test domain is `.invalid`, so it verifies queue wiring without performing live DNS/WHOIS for the sample.
 
 ## Tests
 
 ```sh
-cd triage-agent-workflow/phishtool
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -p 'test_*.py'
+python -m unittest discover -s triage-agent-workflow/phishtool/tests -p 'test_*.py'
+python -m unittest discover -s triage-agent-workflow -p 'test_*.py'
 ```
