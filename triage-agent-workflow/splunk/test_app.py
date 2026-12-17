@@ -174,8 +174,9 @@ class SplunkLightTests(unittest.TestCase):
         res = self.client.post("/api/events/upload", json=[otrf_event])
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["events_ingested"], 1)
-        self.assertEqual(res.json()["alerts_created"], 1)
-        self.assertEqual(res.json()["alerts"][0]["rule_name"], splunk_app.PROCESS_RULE)
+        rule_names = {a["rule_name"] for a in res.json()["alerts"]}
+        self.assertIn(splunk_app.PROCESS_RULE, rule_names)
+        self.assertIn(splunk_app.ENCODED_PS_RULE, rule_names)
 
     def test_rules_metadata_toggle_reset_and_audit_filter(self):
         # Tune email rule
@@ -233,12 +234,55 @@ class SplunkLightTests(unittest.TestCase):
         self.assertEqual(summary["fp_rate_pct"], 50.0)
         self.assertIsNotNone(summary["mttd_seconds"])
         self.assertIsNotNone(summary["mttr_seconds"])
-        self.assertEqual(len(m.json()["by_rule"]), 2)
+        self.assertEqual(len(m.json()["by_rule"]), 10)
 
         prev = self.client.get("/api/events/prevalence", params={"process_name": "svchost.exe", "parent_process": "winword.exe", "host": "win-3459"})
         self.assertEqual(prev.status_code, 200)
         self.assertEqual(prev.json()["total_matches"], 1)
         self.assertEqual(prev.json()["rarity"], "RARE_FIRST_SEEN")
+
+    def test_ten_rules_no_svchost_fp_wec_host_dedup_and_generic_tuning(self):
+        rules = self.client.get("/api/rules").json()["rules"]
+        self.assertEqual(len(rules), 10)
+
+        # 1. Non-EventID-1 svchost.exe must NOT trigger PROCESS_RULE
+        fp = self.client.post("/api/events/upload", json=[{
+            "EventID": 12, "Channel": "Microsoft-Windows-Sysmon/Operational",
+            "host": "wec.internal.cloudapp.net", "Hostname": "WKST-9.corp.local",
+            "Image": r"C:\Windows\System32\svchost.exe",
+        }])
+        self.assertEqual(fp.json()["alerts_created"], 0)
+        # WEC host must resolve to Hostname
+        found = self.client.get("/api/events/search", params={"host": "WKST-9.corp.local"}).json()
+        self.assertEqual(found["total"], 1)
+
+        # 2. Simultaneous EventID 1 + 4688 deduplicated to 1 alert per rule
+        ts = "2026-12-17T12:00:00Z"
+        cmd = "powershell.exe -nop -w hidden -enc SQBFAFgAIAAoACcAaABpACcAKQA="
+        dup = self.client.post("/api/events/upload", json=[
+            {"EventID": 1, "EventTime": ts, "Hostname": "WKST-9.corp.local", "Image": r"C:\Windows\System32\powershell.exe", "ParentImage": r"C:\Windows\explorer.exe", "CommandLine": cmd},
+            {"EventID": 4688, "EventTime": ts, "Hostname": "WKST-9.corp.local", "NewProcessName": r"C:\Windows\System32\powershell.exe", "ParentProcessName": r"C:\Windows\explorer.exe", "ProcessCommandLine": cmd},
+        ])
+        self.assertEqual(dup.json()["alerts_created"], 1)
+        self.assertEqual(dup.json()["alerts"][0]["rule_name"], splunk_app.ENCODED_PS_RULE)
+
+        # 3. Generic tuning applies to LSASS_ACCESS_RULE (not just the original 2 rules)
+        lsass_ev = {
+            "EventID": 10, "Hostname": "WKST-9.corp.local",
+            "SourceImage": r"C:\Tools\procexp.exe", "TargetImage": r"C:\Windows\System32\lsass.exe",
+            "GrantedAccess": "0x1010",
+        }
+        hit = self.client.post("/api/events/upload", json=[lsass_ev]).json()
+        self.assertEqual(hit["alerts_created"], 1)
+        self.assertEqual(hit["alerts"][0]["rule_name"], splunk_app.LSASS_ACCESS_RULE)
+
+        tune = self.client.post(
+            f"/api/rules/{splunk_app.LSASS_ACCESS_RULE}/tune",
+            json={"decision": "approved_all", "proposed_condition": 'NOT source_image="procexp.exe"'},
+        ).json()
+        self.assertTrue(tune["changed"])
+        after = self.client.post("/api/events/upload", json=[lsass_ev]).json()
+        self.assertEqual(after["alerts_created"], 0)
 
 
 if __name__ == "__main__":

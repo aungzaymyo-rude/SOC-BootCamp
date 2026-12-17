@@ -14,11 +14,14 @@ import ipaddress
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 import uuid
 from collections import deque
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
 
@@ -31,12 +34,21 @@ from cmd_analyzer import analyze_commandline
 
 app = FastAPI(title="SOC Tool Vault Gateway", version="1.0.0")
 
+
+@app.middleware("http")
+async def _no_store_html(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" and "text/html" in response.headers.get("content-type", ""):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
+
 SPLUNK_BASE_URL = os.getenv("SPLUNK_BASE_URL", "").strip().rstrip("/")
 SPLUNK_HEC_TOKEN = os.getenv("SPLUNK_HEC_TOKEN", "").strip()
 PHISHTOOL_URL = os.getenv("PHISHTOOL_URL", "").strip().rstrip("/")
 PHISHTOOL_API_KEY = os.getenv("PHISHTOOL_API_KEY", "").strip()
 VT_API_KEY = os.getenv("VT_API_KEY", "").strip()
 VT_CACHE_TTL_SECONDS = max(60, int(os.getenv("VT_CACHE_TTL_SECONDS", "3600")))
+IOC_DB_PATH = Path(os.getenv("IOC_DB_PATH", "/tmp/custom_iocs.db"))
 ENFORCE_PLAYBOOK_POLICY = os.getenv("ENFORCE_PLAYBOOK_POLICY", "false").strip().lower() in {"1", "true", "yes"}
 TOOL_GATEWAY_READ_TOKEN = os.getenv("TOOL_GATEWAY_READ_TOKEN", "").strip()
 TOOL_GATEWAY_WRITE_TOKEN = os.getenv("TOOL_GATEWAY_WRITE_TOKEN", "").strip()
@@ -53,7 +65,7 @@ VT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 # Authoritative Playbook-Based Access Control (PBAC) policy enforced by Tool Vault Gateway.
 # AI agents may ONLY invoke tools explicitly listed for their active playbook.
 PLAYBOOK_TOOL_POLICY: dict[str, set[str]] = {
-    "PB-001": {"siem.search_events", "phish.analyze_payload", "vt.lookup_ioc"},
+    "PB-001": {"siem.search_events", "phish.analyze_payload", "vt.lookup_ioc", "ioc.lookup", "ioc.store"},
     "PB-002": {
         "siem.search_events",
         "cmd.analyze_commandline",
@@ -61,8 +73,10 @@ PLAYBOOK_TOOL_POLICY: dict[str, set[str]] = {
         "siem.get_process_prevalence",
         "siem.correlate_user_email",
         "vt.lookup_ioc",
+        "ioc.lookup",
+        "ioc.store",
     },
-    "PB-003": {"siem.search_events", "vt.lookup_ioc"},
+    "PB-003": {"siem.search_events", "vt.lookup_ioc", "ioc.lookup", "ioc.store"},
 }
 
 READ_ONLY_TOOL_CATALOG: list[dict[str, Any]] = [
@@ -161,6 +175,32 @@ READ_ONLY_TOOL_CATALOG: list[dict[str, Any]] = [
             "ioc_type": "string optional: auto | ip | domain | url | hash (default auto)",
         },
     },
+    {
+        "name": "ioc.lookup",
+        "category": "Custom IOC",
+        "backend": "ioc_db",
+        "lane": "read",
+        "description": "Look up an IP, domain, URL, email address, or file hash in the gateway-hosted Custom IOC Database (active, non-expired entries from analysts and prior triage history).",
+        "parameters": {
+            "ioc": "string (required: IP, domain, URL, email, or hash)",
+            "ioc_type": "string optional: auto | ip | domain | url | email | hash (default auto)",
+        },
+    },
+    {
+        "name": "ioc.store",
+        "category": "Custom IOC",
+        "backend": "ioc_db",
+        "lane": "intel_write",
+        "description": "Store or update a suspicious/malicious IOC (IP, domain, URL, email, or hash) in the Custom IOC Database with description and expiry date. PBAC-gated; skips private/loopback IPs.",
+        "parameters": {
+            "ioc": "string (required)",
+            "ioc_type": "string optional: auto | ip | domain | url | email | hash",
+            "verdict": "string optional: SUSPICIOUS | MALICIOUS | BENIGN (default SUSPICIOUS)",
+            "description": "string (required, 3..1000 chars)",
+            "ttl_days": "int optional: 1..365 (default 30)",
+            "expires_at": "string optional: ISO-8601 UTC timestamp or YYYY-MM-DD",
+        },
+    },
 ]
 ALLOWED_READ_TOOLS = {item["name"] for item in READ_ONLY_TOOL_CATALOG}
 
@@ -245,6 +285,15 @@ def _summarize_result(tool: str, result: Any) -> str:
             c = " (cached)" if result.get("cached") else ""
             return f"{result.get('ioc', '')[:48]} → {result.get('verdict')} ({result.get('malicious', 0)} mal / {result.get('suspicious', 0)} susp){c}"
         return f"{result.get('ioc', '')[:48]} → {result.get('status', 'ok')}"
+    if tool == "ioc.lookup":
+        if result.get("found"):
+            rec = result.get("record") or {}
+            return f"HIT: {result.get('ioc', '')[:48]} ({rec.get('verdict', 'SUSPICIOUS')}, {rec.get('source', '')})"
+        return f"miss: {result.get('ioc', '')[:48]}" + (" (expired)" if result.get("expired_match") else "")
+    if tool == "ioc.store":
+        if result.get("status") == "ok":
+            return f"{result.get('action', 'stored')}: {result.get('ioc', '')[:48]} ({result.get('verdict', 'SUSPICIOUS')})"
+        return f"{result.get('ioc', '')[:48]} → {result.get('status', 'skipped')}"
     if tool.startswith("writeback."):
         return str(result.get("status") or "ok")
     return str(result.get("status") or "ok")[:160]
@@ -259,6 +308,8 @@ def _tool_category(tool: str) -> str:
         return "CMD Analyzer"
     if tool.startswith("vt."):
         return "Threat Intel"
+    if tool.startswith("ioc."):
+        return "Custom IOC"
     return "Other"
 
 
@@ -536,13 +587,16 @@ async def _tool_phish_analyze(args: dict[str, Any]) -> dict[str, Any]:
 
 _NON_ROUTABLE_TLDS = {"invalid", "local", "localhost", "example", "test", "internal", "lan", "home", "corp"}
 _HASH_RE = re.compile(r"^[A-Fa-f0-9]{32}$|^[A-Fa-f0-9]{40}$|^[A-Fa-f0-9]{64}$")
+_EMAIL_RE = re.compile(r"^[^@\s<>\"']{1,128}@[^@\s<>\"']{2,253}$")
 _DOMAIN_RE = re.compile(r"^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$", re.I)
 
 
-def _detect_ioc_type(ioc: str) -> str:
+def _detect_ioc_type(ioc: str, *, allow_email: bool = False) -> str:
     s = ioc.strip()
     if s.lower().startswith(("http://", "https://")):
         return "url"
+    if allow_email and _EMAIL_RE.match(s) and "." in s.rsplit("@", 1)[-1]:
+        return "email"
     if _HASH_RE.match(s):
         return "hash"
     try:
@@ -649,11 +703,181 @@ async def _tool_vt_lookup(args: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+@contextmanager
+def _ioc_db():
+    IOC_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(IOC_DB_PATH), timeout=5)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=5000")
+    try:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS custom_iocs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ioc TEXT NOT NULL,
+                ioc_type TEXT NOT NULL,
+                verdict TEXT NOT NULL DEFAULT 'SUSPICIOUS',
+                description TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'analyst',
+                case_id TEXT NOT NULL DEFAULT '',
+                playbook_id TEXT NOT NULL DEFAULT '',
+                rule_name TEXT NOT NULL DEFAULT '',
+                created_by TEXT NOT NULL DEFAULT 'system',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                hit_count INTEGER NOT NULL DEFAULT 0,
+                last_hit_at TEXT NOT NULL DEFAULT '',
+                UNIQUE(ioc, ioc_type)
+            )"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_custom_iocs_lookup ON custom_iocs(ioc, expires_at)")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def _normalize_ioc(raw: str, req_type: str = "auto") -> tuple[str, str]:
+    cleaned = str(raw or "").strip().replace("[.]", ".").replace("hxxp://", "http://").replace("hxxps://", "https://")
+    if cleaned.startswith("<") and cleaned.endswith(">"):
+        cleaned = cleaned[1:-1].strip()
+    rt = str(req_type or "auto").strip().lower()
+    ioc_type = _detect_ioc_type(cleaned, allow_email=True) if rt == "auto" else rt
+    if ioc_type in {"domain", "email", "hash", "ip"}:
+        cleaned = cleaned.lower().rstrip(".")
+    return cleaned, ioc_type
+
+
+def _resolve_expiry(expires_at: Any = None, ttl_days: Any = None, default_days: int = 30) -> str:
+    now = datetime.now(timezone.utc)
+    max_dt = now + timedelta(days=365)
+    if isinstance(expires_at, str) and expires_at.strip():
+        raw = expires_at.strip()
+        try:
+            if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+                dt = datetime.fromisoformat(raw).replace(hour=23, minute=59, second=59, tzinfo=timezone.utc)
+            else:
+                dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+            dt = max(now + timedelta(minutes=5), min(max_dt, dt))
+            return dt.isoformat()
+        except ValueError:
+            pass
+    try:
+        days = int(ttl_days) if ttl_days not in (None, "") else default_days
+    except (TypeError, ValueError):
+        days = default_days
+    days = max(1, min(365, days))
+    return (now + timedelta(days=days)).isoformat()
+
+
+def _ioc_row_to_dict(row: sqlite3.Row, now_iso: str) -> dict[str, Any]:
+    d = dict(row)
+    d["expired"] = str(d.get("expires_at") or "") <= now_iso
+    return d
+
+
+def _ioc_db_stats() -> dict[str, int]:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        with _ioc_db() as conn:
+            total_active = conn.execute("SELECT COUNT(*) FROM custom_iocs WHERE expires_at > ?", (now_iso,)).fetchone()[0]
+            expired = conn.execute("SELECT COUNT(*) FROM custom_iocs WHERE expires_at <= ?", (now_iso,)).fetchone()[0]
+            ai_added = conn.execute("SELECT COUNT(*) FROM custom_iocs WHERE expires_at > ? AND source='ai_agent'", (now_iso,)).fetchone()[0]
+            analyst_added = conn.execute("SELECT COUNT(*) FROM custom_iocs WHERE expires_at > ? AND source='analyst'", (now_iso,)).fetchone()[0]
+            total_hits = conn.execute("SELECT COALESCE(SUM(hit_count), 0) FROM custom_iocs").fetchone()[0]
+        return {
+            "active": int(total_active),
+            "expired": int(expired),
+            "ai_added": int(ai_added),
+            "analyst_added": int(analyst_added),
+            "total_hits": int(total_hits),
+        }
+    except sqlite3.Error:
+        return {"active": 0, "expired": 0, "ai_added": 0, "analyst_added": 0, "total_hits": 0}
+
+
+def _tool_ioc_lookup(args: dict[str, Any]) -> dict[str, Any]:
+    ioc, ioc_type = _normalize_ioc(str(args.get("ioc") or ""), str(args.get("ioc_type") or "auto"))
+    if not ioc or len(ioc) > 2048:
+        return {"status": "error", "found": False, "ioc": ioc[:100], "error": "Invalid or empty IOC"}
+    if ioc_type not in {"ip", "domain", "url", "email", "hash"}:
+        return {"status": "error", "found": False, "ioc": ioc[:120], "ioc_type": ioc_type, "error": "Unsupported IOC type"}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _ioc_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM custom_iocs WHERE ioc=? AND ioc_type=? LIMIT 1",
+            (ioc, ioc_type),
+        ).fetchone()
+        if row is None:
+            return {"status": "ok", "found": False, "ioc": ioc[:200], "ioc_type": ioc_type, "expired_match": False, "record": None}
+        if str(row["expires_at"]) <= now_iso:
+            return {"status": "ok", "found": False, "ioc": ioc[:200], "ioc_type": ioc_type, "expired_match": True, "record": _ioc_row_to_dict(row, now_iso)}
+        conn.execute("UPDATE custom_iocs SET hit_count = hit_count + 1, last_hit_at = ? WHERE id = ?", (now_iso, row["id"]))
+        updated = conn.execute("SELECT * FROM custom_iocs WHERE id = ?", (row["id"],)).fetchone()
+    return {"status": "ok", "found": True, "ioc": ioc[:200], "ioc_type": ioc_type, "expired_match": False, "record": _ioc_row_to_dict(updated, now_iso)}
+
+
+def _tool_ioc_store(args: dict[str, Any], *, default_case_id: str = "", default_playbook_id: str = "", default_source: str = "ai_agent") -> dict[str, Any]:
+    ioc, ioc_type = _normalize_ioc(str(args.get("ioc") or ""), str(args.get("ioc_type") or "auto"))
+    if not ioc or len(ioc) > 2048:
+        return {"status": "error", "ioc": ioc[:100], "error": "Invalid or empty IOC"}
+    if ioc_type not in {"ip", "domain", "url", "email", "hash"}:
+        return {"status": "error", "ioc": ioc[:120], "ioc_type": ioc_type, "error": "Unsupported IOC type (ip, domain, url, email, hash)"}
+    if ioc_type == "ip":
+        try:
+            if not ipaddress.ip_address(ioc).is_global:
+                return {"status": "skipped_private_ip", "ioc": ioc, "ioc_type": "ip", "detail": "Private/loopback/non-global IP cannot be stored in Custom IOC DB."}
+        except ValueError:
+            return {"status": "error", "ioc": ioc[:120], "error": "Invalid IP address"}
+    desc = str(args.get("description") or "").strip()[:1000]
+    if len(desc) < 3:
+        return {"status": "error", "ioc": ioc[:120], "error": "Description is required (min 3 chars)"}
+    verdict = str(args.get("verdict") or "SUSPICIOUS").strip().upper()
+    if verdict not in {"SUSPICIOUS", "MALICIOUS", "BENIGN"}:
+        verdict = "SUSPICIOUS"
+    source = str(args.get("source") or default_source).strip().lower()
+    if source not in {"ai_agent", "analyst", "triage_history"}:
+        source = default_source
+    default_ttl = 90 if verdict == "MALICIOUS" else 30
+    expires_at = _resolve_expiry(args.get("expires_at"), args.get("ttl_days"), default_days=default_ttl)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    case_id = str(args.get("case_id") or default_case_id or "")[:200]
+    playbook_id = str(args.get("playbook_id") or default_playbook_id or "")[:60]
+    rule_name = str(args.get("rule_name") or "")[:300]
+    created_by = str(args.get("created_by") or ("SOC Analyst" if source == "analyst" else f"triage-agent ({playbook_id})"))[:200]
+
+    with _ioc_db() as conn:
+        existing = conn.execute("SELECT id FROM custom_iocs WHERE ioc=? AND ioc_type=?", (ioc, ioc_type)).fetchone()
+        if existing:
+            conn.execute(
+                """UPDATE custom_iocs
+                   SET verdict=?, description=?, source=?, case_id=?, playbook_id=?, rule_name=?,
+                       created_by=?, updated_at=?, expires_at=?
+                   WHERE id=?""",
+                (verdict, desc, source, case_id, playbook_id, rule_name, created_by, now_iso, expires_at, existing["id"]),
+            )
+            action = "updated"
+            row = conn.execute("SELECT * FROM custom_iocs WHERE id=?", (existing["id"],)).fetchone()
+        else:
+            cur = conn.execute(
+                """INSERT INTO custom_iocs
+                   (ioc, ioc_type, verdict, description, source, case_id, playbook_id, rule_name, created_by, created_at, updated_at, expires_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (ioc, ioc_type, verdict, desc, source, case_id, playbook_id, rule_name, created_by, now_iso, now_iso, expires_at),
+            )
+            action = "created"
+            row = conn.execute("SELECT * FROM custom_iocs WHERE id=?", (cur.lastrowid,)).fetchone()
+    return {"status": "ok", "action": action, "ioc": ioc[:200], "ioc_type": ioc_type, "verdict": verdict, "expires_at": expires_at, "record": _ioc_row_to_dict(row, now_iso)}
+
+
 @app.get("/health")
 async def health():
     siem, phish = await asyncio.gather(_probe(SPLUNK_BASE_URL), _probe(PHISHTOOL_URL))
     with AUDIT_LOCK:
         vt_cached_count = len(VT_CACHE)
+    ioc_stats = _ioc_db_stats()
     return {
         "status": "ok",
         "service": "tool-vault-gateway",
@@ -663,12 +887,17 @@ async def health():
         "playbook_policy_enforced": ENFORCE_PLAYBOOK_POLICY,
         "max_calls_per_case": MAX_TOOL_CALLS_PER_CASE,
         "vt_cache_entries": vt_cached_count,
+        "ioc_stats": ioc_stats,
         "backends": {
             "siem": siem,
             "phishtool": phish,
             "virustotal": {
                 "status": "CONNECTED" if VT_API_KEY else "NOT_CONFIGURED",
                 "details": f"VT API key vaulted (hidden). Cache entries: {vt_cached_count}." if VT_API_KEY else "Set VT_API_KEY in root .env.",
+            },
+            "ioc_db": {
+                "status": "CONNECTED",
+                "details": f"SQLite Custom IOC DB: {ioc_stats['active']} active, {ioc_stats['expired']} expired, {ioc_stats['total_hits']} lookup hit(s).",
             },
             "cmd_analyzer": {"status": "CONNECTED", "details": "Local deterministic analyzer (no shell execution)."},
         },
@@ -755,12 +984,18 @@ async def invoke_tool(tool_name: str, req: InvokeToolRequest):
             result = await _tool_phish_analyze(req.arguments)
         elif tool_name == "vt.lookup_ioc":
             result = await _tool_vt_lookup(req.arguments)
+        elif tool_name == "ioc.lookup":
+            result = _tool_ioc_lookup(req.arguments)
+        elif tool_name == "ioc.store":
+            src = "analyst" if is_operator_console else "ai_agent"
+            result = _tool_ioc_store(req.arguments, default_case_id=req.case_id, default_playbook_id=pb_id, default_source=src)
         else:
             raise HTTPException(status_code=404, detail="Unknown tool")
         elapsed = (time.perf_counter() - t0) * 1000
         status = str(result.get("status", "ok"))
+        tool_lane = "intel_write" if tool_name == "ioc.store" else "read"
         _record_audit(
-            req.case_id, tool_name, "read", status, elapsed, list(req.arguments.keys()),
+            req.case_id, tool_name, tool_lane, status, elapsed, list(req.arguments.keys()),
             playbook_id=pb_id,
             arguments=req.arguments,
             result_summary=_summarize_result(tool_name, result),
@@ -933,6 +1168,71 @@ async def phish_submit_proxy(payload: dict[str, Any]):
         raise HTTPException(status_code=502, detail=f"PhishTool submit failed: {type(exc).__name__}") from exc
 
 
+@app.get("/api/iocs", dependencies=[Depends(require_read_token)])
+def api_list_iocs(
+    q: str = "",
+    ioc_type: str = "",
+    verdict: str = "",
+    source: str = "",
+    include_expired: bool = False,
+    limit: int = 200,
+):
+    now_iso = datetime.now(timezone.utc).isoformat()
+    bounded = max(1, min(500, limit))
+    clauses = []
+    params: list[Any] = []
+    if not include_expired:
+        clauses.append("expires_at > ?")
+        params.append(now_iso)
+    if ioc_type:
+        clauses.append("ioc_type = ?")
+        params.append(ioc_type.strip().lower())
+    if verdict:
+        clauses.append("verdict = ?")
+        params.append(verdict.strip().upper())
+    if source:
+        clauses.append("source = ?")
+        params.append(source.strip().lower())
+    if q.strip():
+        like = f"%{q.strip()}%"
+        clauses.append("(ioc LIKE ? OR description LIKE ? OR case_id LIKE ? OR rule_name LIKE ?)")
+        params.extend([like, like, like, like])
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    with _ioc_db() as conn:
+        rows = conn.execute(f"SELECT * FROM custom_iocs {where} ORDER BY updated_at DESC LIMIT ?", (*params, bounded)).fetchall()
+    return {
+        "stats": _ioc_db_stats(),
+        "total": len(rows),
+        "iocs": [_ioc_row_to_dict(r, now_iso) for r in rows],
+    }
+
+
+@app.post("/api/iocs", dependencies=[Depends(require_read_token)])
+def api_create_ioc(payload: dict[str, Any]):
+    t0 = time.perf_counter()
+    res = _tool_ioc_store(payload, default_case_id=str(payload.get("case_id") or "gateway-ui"), default_playbook_id="OPERATOR", default_source="analyst")
+    _record_audit(
+        str(payload.get("case_id") or "gateway-ui"), "ioc.store", "intel_write", str(res.get("status", "ok")),
+        (time.perf_counter() - t0) * 1000, list(payload.keys()),
+        playbook_id="OPERATOR", arguments=payload,
+        result_summary=_summarize_result("ioc.store", res), result_snapshot=res,
+    )
+    if res.get("status") != "ok":
+        raise HTTPException(status_code=422, detail=res.get("error") or res.get("detail") or "Could not store IOC")
+    return res
+
+
+@app.delete("/api/iocs/{ioc_id}", dependencies=[Depends(require_read_token)])
+def api_delete_ioc(ioc_id: int):
+    with _ioc_db() as conn:
+        row = conn.execute("SELECT ioc, ioc_type FROM custom_iocs WHERE id=?", (ioc_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="IOC not found")
+        conn.execute("DELETE FROM custom_iocs WHERE id=?", (ioc_id,))
+    _record_audit("gateway-ui", "ioc.delete", "intel_write", "ok", 0.0, ["id"], playbook_id="OPERATOR", result_summary=f"deleted {row['ioc_type']}: {row['ioc']}")
+    return {"status": "deleted", "id": ioc_id, "ioc": row["ioc"]}
+
+
 @app.get("/api/overview", dependencies=[Depends(require_read_token)])
 async def gateway_overview():
     h = await health()
@@ -1029,6 +1329,7 @@ pre{margin:6px 0;padding:10px;background:#0e0e0e;border:1px solid var(--line);bo
   <button class="rail-btn" data-rail="phish" title="PhishTool" onclick="switchTab('phish')"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg></button>
   <button class="rail-btn" data-rail="cmd" title="CMD Analyzer" onclick="switchTab('cmd')"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></button>
   <button class="rail-btn" data-rail="vt" title="VirusTotal" onclick="switchTab('vt')"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="3"/></svg></button>
+  <button class="rail-btn" data-rail="ioc" title="Custom IOC Database" onclick="switchTab('ioc')"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg></button>
 </aside>
 
 <header class="topbar">
@@ -1052,6 +1353,7 @@ pre{margin:6px 0;padding:10px;background:#0e0e0e;border:1px solid var(--line);bo
     <button class="tab-btn" data-tab="phish" onclick="switchTab('phish')">PhishTool <span id="phishQueuePill" class="pill zero">0</span></button>
     <button class="tab-btn" data-tab="cmd" onclick="switchTab('cmd')">CMD Analyzer</button>
     <button class="tab-btn" data-tab="vt" onclick="switchTab('vt')">VirusTotal</button>
+    <button class="tab-btn" data-tab="ioc" onclick="switchTab('ioc')">Custom IOCs <span id="iocCountPill" class="pill zero">0</span></button>
   </div>
   <button class="btn btn-sm" onclick="refreshAll()">Refresh</button>
 </div>
@@ -1079,8 +1381,8 @@ pre{margin:6px 0;padding:10px;background:#0e0e0e;border:1px solid var(--line);bo
       <div class="panel-head"><div><h2>All AI request &amp; write-back history</h2><p>Unified audit log across SIEM queries, CMD analyzer, PhishTool, and HITL-gated write-backs.</p></div><a class="btn btn-sm" href="/audit">JSON API</a></div>
       <div class="panel-body" style="padding-bottom:8px;">
         <div class="filter-bar">
-          <select id="fLane" class="ctrl" onchange="renderAudit()"><option value="all">Lane: All</option><option value="read">Lane: Read</option><option value="write">Lane: Write</option></select>
-          <select id="fCat" class="ctrl" onchange="renderAudit()"><option value="all">Category: All</option><option value="SIEM">SIEM</option><option value="CMD Analyzer">CMD Analyzer</option><option value="PhishTool">PhishTool</option><option value="Threat Intel">Threat Intel (VT)</option></select>
+          <select id="fLane" class="ctrl" onchange="renderAudit()"><option value="all">Lane: All</option><option value="read">Lane: Read</option><option value="intel_write">Lane: Intel Write</option><option value="write">Lane: Write</option></select>
+          <select id="fCat" class="ctrl" onchange="renderAudit()"><option value="all">Category: All</option><option value="SIEM">SIEM</option><option value="CMD Analyzer">CMD Analyzer</option><option value="PhishTool">PhishTool</option><option value="Threat Intel">Threat Intel (VT)</option><option value="Custom IOC">Custom IOC DB</option></select>
           <select id="fStatus" class="ctrl" onchange="renderAudit()"><option value="all">Status: All</option><option value="ok">OK</option><option value="error">Error / Timeout</option></select>
           <input id="fSearch" class="ctrl" type="search" style="min-width:220px;" placeholder="Search case ID, tool, summary…" oninput="renderAudit()" />
         </div>
@@ -1205,6 +1507,86 @@ pre{margin:6px 0;padding:10px;background:#0e0e0e;border:1px solid var(--line);bo
       </section>
     </div>
   </div>
+  <!-- TAB 7: CUSTOM IOC DATABASE -->
+  <div id="tab-ioc" class="hidden">
+    <div class="kpi-strip" style="margin-bottom:14px;">
+      <div class="kpi blue"><span>Active IOCs</span><strong id="iocActive">0</strong></div>
+      <div class="kpi"><span>AI-Added</span><strong id="iocAi">0</strong></div>
+      <div class="kpi"><span>Analyst-Added</span><strong id="iocAnalyst">0</strong></div>
+      <div class="kpi ok"><span>Lookup Hits</span><strong id="iocHits">0</strong></div>
+      <div class="kpi"><span>Expired</span><strong id="iocExpired">0</strong></div>
+    </div>
+    <div class="grid-2" style="margin-bottom:14px;">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Add / Upload Custom IOC</h2><p>Store an IP, domain, URL, email address, or file hash with description and expiry date. Shared with AI playbooks via <code>ioc.lookup</code>.</p></div></div>
+        <div class="panel-body">
+          <div class="grid-2" style="gap:8px;">
+            <label class="fld">IOC value<input id="iocVal" class="ctrl" placeholder="e.g. bad.invalid, a@b.invalid, SHA256, IP" /></label>
+            <label class="fld">Type
+              <select id="iocTypeSel" class="ctrl">
+                <option value="auto" selected>Auto-detect</option>
+                <option value="ip">IP</option>
+                <option value="domain">Domain</option>
+                <option value="url">URL</option>
+                <option value="email">Email</option>
+                <option value="hash">Hash (MD5/SHA1/SHA256)</option>
+              </select>
+            </label>
+            <label class="fld">Verdict
+              <select id="iocVerdict" class="ctrl">
+                <option value="SUSPICIOUS" selected>SUSPICIOUS</option>
+                <option value="MALICIOUS">MALICIOUS</option>
+                <option value="BENIGN">BENIGN</option>
+              </select>
+            </label>
+            <label class="fld">Expires on (optional; default 30d / 90d)<input id="iocExpiry" class="ctrl" type="date" /></label>
+            <label class="fld">Analyst / Owner<input id="iocOwner" class="ctrl" value="SOC Analyst" /></label>
+            <label class="fld">Related Case ID (optional)<input id="iocCase" class="ctrl" placeholder="CASE-..." /></label>
+          </div>
+          <label class="fld">Description / Rationale<textarea id="iocDesc" class="ctrl" rows="2" placeholder="Why is this IOC suspicious/malicious?"></textarea></label>
+          <button class="btn btn-primary" onclick="addCustomIoc()">Save to Custom IOC DB</button>
+          <span id="iocFormFb" class="muted" style="margin-left:10px;font-size:12px;"></span>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Lookup Custom IOC</h2><p>Test <code>ioc.lookup</code> directly against active (non-expired) records.</p></div></div>
+        <div class="panel-body">
+          <label class="fld">IOC to query<input id="iocLookupVal" class="ctrl" placeholder="Enter IP, domain, URL, email, or hash…" /></label>
+          <button class="btn btn-primary" onclick="runIocLookup()">Lookup IOC</button>
+          <pre id="iocLookupOut" class="hidden"></pre>
+        </div>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="panel-head"><div><h2>Custom IOC Repository</h2><p>Both analyst-uploaded and AI-agent auto-stored IOCs from triage history (persisted in SQLite).</p></div><button class="btn btn-sm" onclick="loadIocs()">Reload</button></div>
+      <div class="panel-body" style="padding-bottom:8px;">
+        <div class="filter-bar">
+          <input id="iocSearch" class="ctrl" type="search" style="min-width:220px;" placeholder="Search IOC, description, case ID…" oninput="loadIocs()" />
+          <select id="iocFType" class="ctrl" onchange="loadIocs()"><option value="">Type: All</option><option value="ip">IP</option><option value="domain">Domain</option><option value="url">URL</option><option value="email">Email</option><option value="hash">Hash</option></select>
+          <select id="iocFSource" class="ctrl" onchange="loadIocs()"><option value="">Source: All</option><option value="ai_agent">AI Agent</option><option value="analyst">Analyst</option></select>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);"><input id="iocFExp" type="checkbox" onchange="loadIocs()" /> Show expired</label>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>IOC</th><th>Type</th><th>Verdict</th><th>Source</th><th>Description</th><th>Case / Rule</th><th>Hits</th><th>Expires</th><th>Action</th></tr></thead><tbody id="iocBody"><tr><td class="empty" colspan="9">No custom IOCs stored yet.</td></tr></tbody></table></div>
+    </section>
+
+    <section class="panel" style="margin-top:14px;">
+      <div class="panel-head">
+        <div><h2>AI Agent Request &amp; Upload History</h2><p>Live audit log of all <code>ioc.lookup</code>, <code>ioc.store</code> (AI auto-store &amp; analyst uploads), <code>ioc.delete</code>, and PBAC-denied requests.</p></div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span id="iocAuditStats" class="muted mono" style="font-size:11px;">0 lookups · 0 uploads</span>
+          <select id="iocAuditFilter" class="ctrl" style="height:28px;font-size:11.5px;" onchange="renderAudit()">
+            <option value="all">Action: All</option>
+            <option value="ioc.lookup">Lookups (ioc.lookup)</option>
+            <option value="ioc.store">Uploads / Stores (ioc.store)</option>
+            <option value="ioc.delete">Deletes (ioc.delete)</option>
+            <option value="denied">Denied (PBAC)</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Case / Actor</th><th>Playbook</th><th>Action / Tool</th><th>Lane</th><th>Status</th><th>Duration</th><th>Summary</th><th>Payload</th></tr></thead><tbody id="iocAuditBody"><tr><td class="empty" colspan="9">No Custom IOC requests recorded yet.</td></tr></tbody></table></div>
+    </section>
+  </div>
 </main>
 
 <script>
@@ -1226,15 +1608,16 @@ function fmtTime(v){if(!v)return'—';const d=new Date(v);return Number.isNaN(d.
 function stChip(st){const s=String(st||'');if(s==='ok'||s==='completed'||s==='CONNECTED')return`<span class="chip ok">${esc(s)}</span>`;if(s==='error'||s==='failed'||s==='DISCONNECTED'||s==='denied_policy')return`<span class="chip red">${esc(s==='denied_policy'?'DENIED (PBAC)':s)}</span>`;return`<span class="chip amber">${esc(s)}</span>`;}
 
 function switchTab(tab){
-  if(!['overview','registry','siem','phish','cmd','vt'].includes(tab))tab='overview';
+  if(!['overview','registry','siem','phish','cmd','vt','ioc'].includes(tab))tab='overview';
   currentTab=tab;
-  for(const t of ['overview','registry','siem','phish','cmd','vt'])document.getElementById('tab-'+t).classList.toggle('hidden',t!==tab);
+  for(const t of ['overview','registry','siem','phish','cmd','vt','ioc'])document.getElementById('tab-'+t).classList.toggle('hidden',t!==tab);
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
   document.querySelectorAll('.rail-btn').forEach(b=>b.classList.toggle('active',b.dataset.rail===tab));
-  const titles={overview:'Overview & AI Requests',registry:'Tool Registry',siem:'SIEM Query Tool',phish:'PhishTool',cmd:'CMD Analyzer',vt:'VirusTotal'};
+  const titles={overview:'Overview & AI Requests',registry:'Tool Registry',siem:'SIEM Query Tool',phish:'PhishTool',cmd:'CMD Analyzer',vt:'VirusTotal',ioc:'Custom IOC Database'};
   document.getElementById('breadcrumb').textContent=titles[tab];
   if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
   if(tab==='phish')loadPhish();
+  if(tab==='ioc')loadIocs();
 }
 
 function renderAudit(){
@@ -1254,7 +1637,7 @@ function renderAudit(){
       <td class="mono" style="color:var(--link);">${esc(a.case_id)}</td>
       <td class="mono">${a.playbook_id?`<span class="chip blue">${esc(a.playbook_id)}</span>`:'—'}</td>
       <td class="mono">${esc(a.tool)}</td>
-      <td><span class="chip ${a.lane==='write'?'red':'blue'}">${esc(a.lane.toUpperCase())}</span></td>
+      <td><span class="chip ${a.lane==='write'?'red':(a.lane==='intel_write'?'amber':'blue')}">${esc(a.lane.toUpperCase())}</span></td>
       <td>${stChip(a.status)}</td>
       <td class="mono">${esc(a.duration_ms)} ms</td>
       <td class="wrap-cell">${esc(a.summary||a.detail||'—')}</td>
@@ -1274,6 +1657,32 @@ function renderAudit(){
   document.getElementById('vtMal').textContent=vtRows.filter(a=>a.result?.verdict==='MALICIOUS').length;
   document.getElementById('vtAuditBody').innerHTML=vtRows.length?vtRows.map(a=>`
     <tr><td class="mono">${esc(fmtTime(a.timestamp))}</td><td class="mono" style="color:var(--link);">${esc(a.case_id)}</td><td class="mono">${a.playbook_id?`<span class="chip blue">${esc(a.playbook_id)}</span>`:'—'}</td><td>${stChip(a.status)}</td><td class="mono">${esc(a.duration_ms)} ms</td><td class="wrap-cell">${esc(a.summary)}</td><td><details><summary style="color:var(--link);cursor:pointer;">JSON</summary><pre>${esc(JSON.stringify({arguments:a.arguments,result:a.result},null,2))}</pre></details></td></tr>`).join(''):'<tr><td class="empty" colspan="7">No VirusTotal lookups yet.</td></tr>';
+
+  const allIocAud=auditCache.filter(a=>a.category==='Custom IOC'||String(a.tool||'').startsWith('ioc.'));
+  const iocLkCt=allIocAud.filter(a=>a.tool==='ioc.lookup').length;
+  const iocStCt=allIocAud.filter(a=>a.tool==='ioc.store').length;
+  const iocDnCt=allIocAud.filter(a=>a.status==='denied_policy').length;
+  const iocStEl=document.getElementById('iocAuditStats');
+  if(iocStEl)iocStEl.textContent=`${iocLkCt} lookup(s) · ${iocStCt} upload(s)${iocDnCt?` · ${iocDnCt} denied`:''}`;
+  const iocAf=document.getElementById('iocAuditFilter')?.value||'all';
+  const iocRows=allIocAud.filter(a=>{
+    if(iocAf==='denied')return a.status==='denied_policy';
+    if(iocAf!=='all')return a.tool===iocAf;
+    return true;
+  }).slice(0,80);
+  const iocAb=document.getElementById('iocAuditBody');
+  if(iocAb)iocAb.innerHTML=iocRows.length?iocRows.map(a=>`
+    <tr>
+      <td class="mono">${esc(fmtTime(a.timestamp))}</td>
+      <td class="mono" style="color:var(--link);">${esc(a.case_id)}</td>
+      <td class="mono">${a.playbook_id?`<span class="chip blue">${esc(a.playbook_id)}</span>`:'—'}</td>
+      <td class="mono">${esc(a.tool)}</td>
+      <td><span class="chip ${a.lane==='intel_write'?'amber':'blue'}">${esc(String(a.lane||'read').toUpperCase())}</span></td>
+      <td>${stChip(a.status)}</td>
+      <td class="mono">${esc(a.duration_ms)} ms</td>
+      <td class="wrap-cell">${esc(a.summary||a.detail||'—')}</td>
+      <td><details><summary style="color:var(--link);cursor:pointer;">JSON</summary><pre>${esc(JSON.stringify({arguments:a.arguments,result:a.result},null,2))}</pre></details></td>
+    </tr>`).join(''):'<tr><td class="empty" colspan="9">No Custom IOC requests match this filter.</td></tr>';
 }
 
 function renderRegistry(tools){
@@ -1306,6 +1715,8 @@ async function refreshAll(){
     document.getElementById('toolCountPill').textContent=(ov.tools||[]).length;
     const ip=document.getElementById('inFlightPill');ip.textContent=inf.length;ip.classList.toggle('zero',inf.length===0);
     const pq=document.getElementById('phishQueuePill');pq.textContent=(ps.queued||0)+(ps.processing||0);pq.classList.toggle('zero',((ps.queued||0)+(ps.processing||0))===0);
+    const iocActive=(h.ioc_stats?.active??0);
+    const iocPill=document.getElementById('iocCountPill');if(iocPill){iocPill.textContent=iocActive;iocPill.classList.toggle('zero',iocActive===0);}
 
     const sc=document.getElementById('siemChip');const ss=h.backends?.siem?.status||'—';sc.textContent='SIEM '+ss;sc.className='chip '+(ss==='CONNECTED'?'ok':'red');
     const pc=document.getElementById('phishChip');const pst=h.backends?.phishtool?.status||'—';pc.textContent='PhishTool '+pst;pc.className='chip '+(pst==='CONNECTED'?'ok':'red');
@@ -1396,6 +1807,74 @@ async function runVtTool(){
   }catch(e){out.textContent='Error: '+e.message;}
 }
 
-const ih=(location.hash||'').replace('#','');if(['overview','registry','siem','phish','cmd','vt'].includes(ih))switchTab(ih);
+async function loadIocs(){
+  try{
+    const qs=new URLSearchParams();
+    const q=document.getElementById('iocSearch')?.value.trim();if(q)qs.set('q',q);
+    const t=document.getElementById('iocFType')?.value;if(t)qs.set('ioc_type',t);
+    const s=document.getElementById('iocFSource')?.value;if(s)qs.set('source',s);
+    if(document.getElementById('iocFExp')?.checked)qs.set('include_expired','true');
+    const d=await api('/api/iocs?'+qs.toString());
+    const st=d.stats||{};
+    document.getElementById('iocActive').textContent=st.active??0;
+    document.getElementById('iocAi').textContent=st.ai_added??0;
+    document.getElementById('iocAnalyst').textContent=st.analyst_added??0;
+    document.getElementById('iocHits').textContent=st.total_hits??0;
+    document.getElementById('iocExpired').textContent=st.expired??0;
+    const rows=d.iocs||[];
+    document.getElementById('iocBody').innerHTML=rows.length?rows.map(r=>{
+      const vCls=r.verdict==='MALICIOUS'?'red':(r.verdict==='BENIGN'?'ok':'amber');
+      const sCls=r.source==='ai_agent'?'blue':'';
+      const expStr=String(r.expires_at||'').slice(0,10);
+      const expBadge=r.expired?' <span class="chip red">EXPIRED</span>':'';
+      return `<tr>
+        <td class="mono wrap-cell" style="max-width:220px;">${esc(r.ioc)}</td>
+        <td class="mono">${esc(r.ioc_type)}</td>
+        <td><span class="chip ${vCls}">${esc(r.verdict)}</span></td>
+        <td><span class="chip ${sCls}">${esc(r.source==='ai_agent'?'AI Agent':'Analyst')}</span></td>
+        <td class="wrap-cell">${esc(r.description)}</td>
+        <td class="mono" style="font-size:11px;">${esc(r.case_id||'—')}${r.playbook_id?' · '+esc(r.playbook_id):''}</td>
+        <td class="mono">${esc(r.hit_count??0)}</td>
+        <td class="mono">${esc(expStr)}${expBadge}</td>
+        <td><button class="btn btn-sm" onclick="deleteIoc(${r.id})">Delete</button></td>
+      </tr>`;
+    }).join(''):'<tr><td class="empty" colspan="9">No custom IOCs match the current filters.</td></tr>';
+  }catch(e){document.getElementById('iocBody').innerHTML=`<tr><td class="empty" colspan="9">${esc(e.message)}</td></tr>`;}
+}
+
+async function addCustomIoc(){
+  const fb=document.getElementById('iocFormFb');fb.textContent='Saving…';
+  try{
+    const body={
+      ioc:document.getElementById('iocVal').value,
+      ioc_type:document.getElementById('iocTypeSel').value,
+      verdict:document.getElementById('iocVerdict').value,
+      expires_at:document.getElementById('iocExpiry').value||null,
+      created_by:document.getElementById('iocOwner').value||'SOC Analyst',
+      case_id:document.getElementById('iocCase').value||'',
+      description:document.getElementById('iocDesc').value,
+    };
+    const res=await api('/api/iocs',{method:'POST',ct:'application/json',body:JSON.stringify(body)});
+    fb.textContent=`${res.action}: ${res.ioc} (expires ${String(res.expires_at).slice(0,10)})`;
+    document.getElementById('iocVal').value='';document.getElementById('iocDesc').value='';
+    loadIocs();refreshAll();
+  }catch(e){fb.textContent='Error: '+e.message;}
+}
+
+async function runIocLookup(){
+  const out=document.getElementById('iocLookupOut');out.classList.remove('hidden');out.textContent='Searching Custom IOC DB…';
+  try{
+    const res=await api('/tools/ioc.lookup/invoke',{method:'POST',ct:'application/json',body:JSON.stringify({case_id:'gateway-ui',playbook_id:'OPERATOR',arguments:{ioc:document.getElementById('iocLookupVal').value}})});
+    out.textContent=JSON.stringify(res.result,null,2);
+    loadIocs();refreshAll();
+  }catch(e){out.textContent='Error: '+e.message;}
+}
+
+async function deleteIoc(id){
+  try{await api('/api/iocs/'+id,{method:'DELETE'});loadIocs();refreshAll();}
+  catch(e){alert('Delete failed: '+e.message);}
+}
+
+const ih=(location.hash||'').replace('#','');if(['overview','registry','siem','phish','cmd','vt','ioc'].includes(ih))switchTab(ih);
 refreshAll();setInterval(refreshAll,3000);
 </script></body></html>"""

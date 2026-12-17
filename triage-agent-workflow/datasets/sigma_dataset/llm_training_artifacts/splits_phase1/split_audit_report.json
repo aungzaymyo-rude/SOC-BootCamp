@@ -1,0 +1,167 @@
+{
+  "pipeline_version": "v3_phase1_antigravity",
+  "total_declarative_rules": 9591,
+  "total_similarity_clusters": 8834,
+  "jaccard_threshold": 0.8,
+  "loso_repo": "anvilogic-forge/armory",
+  "temporal_cutoff": "2026-06-01",
+  "held_out_techniques_count": 20,
+  "held_out_techniques": [
+    "T1003.004",
+    "T1018",
+    "T1021.004",
+    "T1070.003",
+    "T1114.001",
+    "T1129",
+    "T1195.001",
+    "T1201",
+    "T1211",
+    "T1484.001",
+    "T1518",
+    "T1546.011",
+    "T1548.005",
+    "T1558.003",
+    "T1560.001",
+    "T1562.006",
+    "T1565",
+    "T1573",
+    "T1574.006",
+    "T1685.005"
+  ],
+  "splits": {
+    "val": {
+      "file": "sigma_dataset\\llm_training_artifacts\\splits_phase1\\val_chatml.jsonl",
+      "examples": 1502,
+      "by_task": {
+        "rule_optimization": 116,
+        "rule_synthesis_ir": 462,
+        "blind_ttp_and_explain": 462,
+        "schema_conditioned_adapt": 462
+      },
+      "by_schema": {
+        "sigma": 815,
+        "splunk_spl": 324,
+        "elastic_eql": 207,
+        "elastic_kuery": 126,
+        "elastic_esql": 30
+      },
+      "unique_clusters": 456
+    },
+    "test_random": {
+      "file": "sigma_dataset\\llm_training_artifacts\\splits_phase1\\test_random_chatml.jsonl",
+      "examples": 1539,
+      "by_task": {
+        "schema_conditioned_adapt": 478,
+        "rule_optimization": 105,
+        "rule_synthesis_ir": 478,
+        "blind_ttp_and_explain": 478
+      },
+      "by_schema": {
+        "sigma": 762,
+        "splunk_spl": 387,
+        "elastic_eql": 243,
+        "elastic_kuery": 123,
+        "elastic_esql": 24
+      },
+      "unique_clusters": 456
+    },
+    "train": {
+      "file": "sigma_dataset\\llm_training_artifacts\\splits_phase1\\train_chatml.jsonl",
+      "examples": 14152,
+      "by_task": {
+        "rule_synthesis_ir": 5417,
+        "blind_ttp_and_explain": 5417,
+        "schema_conditioned_adapt": 2122,
+        "rule_optimization": 1196
+      },
+      "by_schema": {
+        "elastic_kuery": 1170,
+        "sigma": 7302,
+        "splunk_spl": 3592,
+        "elastic_eql": 1739,
+        "elastic_esql": 347,
+        "elastic_lucene": 2
+      },
+      "unique_clusters": 5181
+    },
+    "test_temporal": {
+      "file": "sigma_dataset\\llm_training_artifacts\\splits_phase1\\test_temporal_chatml.jsonl",
+      "examples": 2728,
+      "by_task": {
+        "blind_ttp_and_explain": 905,
+        "rule_synthesis_ir": 905,
+        "schema_conditioned_adapt": 905,
+        "rule_optimization": 13
+      },
+      "by_schema": {
+        "elastic_eql": 240,
+        "splunk_spl": 1005,
+        "elastic_kuery": 702,
+        "elastic_esql": 675,
+        "sigma": 106
+      },
+      "unique_clusters": 717
+    },
+    "test_unseen_ttp": {
+      "file": "sigma_dataset\\llm_training_artifacts\\splits_phase1\\test_unseen_ttp_chatml.jsonl",
+      "examples": 1348,
+      "by_task": {
+        "rule_synthesis_ir": 437,
+        "blind_ttp_and_explain": 437,
+        "schema_conditioned_adapt": 437,
+        "rule_optimization": 37
+      },
+      "by_schema": {
+        "elastic_esql": 33,
+        "splunk_spl": 513,
+        "elastic_eql": 270,
+        "sigma": 400,
+        "elastic_kuery": 132
+      },
+      "unique_clusters": 328
+    },
+    "test_loso_anvilogic_forge": {
+      "file": "sigma_dataset\\llm_training_artifacts\\splits_phase1\\test_loso_anvilogic_forge_chatml.jsonl",
+      "examples": 5676,
+      "by_task": {
+        "schema_conditioned_adapt": 1892,
+        "blind_ttp_and_explain": 1892,
+        "rule_synthesis_ir": 1892
+      },
+      "by_schema": {
+        "anvilogic_splunk": 4383,
+        "anvilogic_snowflake": 1293
+      },
+      "unique_clusters": 1696
+    }
+  },
+  "leakage_checks": {
+    "train_vs_val": {
+      "cluster_overlap": 0,
+      "sha256_overlap": 0,
+      "logic_fingerprint_overlap": 0
+    },
+    "train_vs_test_random": {
+      "cluster_overlap": 0,
+      "sha256_overlap": 0,
+      "logic_fingerprint_overlap": 0
+    },
+    "train_vs_test_temporal": {
+      "cluster_overlap": 0,
+      "sha256_overlap": 0,
+      "logic_fingerprint_overlap": 0
+    },
+    "train_vs_test_unseen_ttp": {
+      "cluster_overlap": 0,
+      "sha256_overlap": 0,
+      "logic_fingerprint_overlap": 0
+    },
+    "train_vs_test_loso_anvilogic_forge": {
+      "cluster_overlap": 0,
+      "sha256_overlap": 0,
+      "logic_fingerprint_overlap": 0
+    },
+    "unseen_ttp_overlap_in_train": 0,
+    "loso_repo_in_train": false
+  }
+}

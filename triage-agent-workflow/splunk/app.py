@@ -36,6 +36,15 @@ _FORWARD_TASK: asyncio.Task[None] | None = None
 
 EMAIL_RULE = "External Sender + Unusual TLD"
 PROCESS_RULE = "Uncommon Parent-Child Process Relationship"
+ENCODED_PS_RULE = "Encoded or Obfuscated PowerShell Execution"
+LOLBIN_RULE = "LOLBin Suspicious Execution"
+LSASS_ACCESS_RULE = "LSASS Memory Access (Credential Dumping)"
+REMOTE_THREAD_RULE = "Suspicious CreateRemoteThread Injection"
+PS_SCRIPTBLOCK_RULE = "Suspicious PowerShell ScriptBlock Execution"
+SCHTASK_RULE = "Scheduled Task Creation"
+SERVICE_INSTALL_RULE = "New Windows Service Installed"
+RECON_RULE = "Discovery & Recon Command Execution"
+
 COMMON_TLDS = {
     "com", "net", "org", "edu", "gov", "mil", "int", "io", "co", "us",
     "uk", "ca", "de", "fr", "au", "nz", "jp", "ch", "info", "biz",
@@ -50,8 +59,60 @@ SUSPICIOUS_PARENT_CHILD = {
     ("outlook.exe", "cmd.exe"),
     ("wscript.exe", "powershell.exe"),
     ("cscript.exe", "powershell.exe"),
+    ("mshta.exe", "powershell.exe"),
+    ("mshta.exe", "cmd.exe"),
+    ("control.exe", "powershell.exe"),
+    ("wmiprvse.exe", "powershell.exe"),
+    ("wmiprvse.exe", "cmd.exe"),
     ("powershell.exe", "rundll32.exe"),
+    ("powershell.exe", "mshta.exe"),
+    ("powershell.exe", "regsvr32.exe"),
+    ("cmd.exe", "mshta.exe"),
+    ("cmd.exe", "bitsadmin.exe"),
+    ("cmd.exe", "certutil.exe"),
+    ("cmd.exe", "regsvr32.exe"),
 }
+LSASS_SUSPICIOUS_ACCESS = {
+    "0x1010", "0x1038", "0x1410", "0x1438", "0x143a",
+    "0x1f0fff", "0x1f1fff", "0x1f2fff", "0x1f3fff", "0x1fffff",
+}
+LSASS_BENIGN_SOURCES = {
+    "csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe",
+    "smss.exe", "services.exe", "msmpeng.exe", "taskmgr.exe",
+}
+REMOTE_THREAD_BENIGN_SOURCES = {
+    "csrss.exe", "wininit.exe", "winlogon.exe", "lsass.exe",
+    "services.exe", "svchost.exe", "smss.exe",
+}
+ENCODED_PS_RE = re.compile(
+    r"(?:^|\s)-(?:enc|encodedcommand|ec)\s+[a-z0-9+/=]{8,}|"
+    r"(?:^|\s)-e\s+[a-z0-9+/=]{24,}|"
+    r"frombase64string|(?:\b(?:iex|invoke-expression)\b.*(?:downloadstring|webclient|http))|"
+    r"(?:-(?:w|windowstyle)\s+hidden.*-(?:ep|exec|executionpolicy)\s+bypass)|"
+    r"(?:-(?:ep|exec|executionpolicy)\s+bypass.*-(?:w|windowstyle)\s+hidden)",
+    re.I,
+)
+LOLBIN_CMD_RULES = (
+    ("certutil.exe", re.compile(r"(?:-urlcache|-decode|-verifyctl|http://|https://)", re.I)),
+    ("bitsadmin.exe", re.compile(r"(?:/transfer|/download|/create)", re.I)),
+    ("mshta.exe", re.compile(r"(?:http://|https://|javascript:|vbscript:|\.hta)", re.I)),
+    ("regsvr32.exe", re.compile(r"(?:/i:http|/u\s+/n|scrobj\.dll)", re.I)),
+    ("rundll32.exe", re.compile(r"(?:comsvcs\.dll|minidump|javascript:|http://|https://)", re.I)),
+    ("installutil.exe", re.compile(r"(?:/logfile=|/u\s|\.dll|\.exe)", re.I)),
+    ("wmic.exe", re.compile(r"(?:process\s+call\s+create|/format:http|shadowcopy\s+delete)", re.I)),
+)
+PS_SCRIPTBLOCK_RE = re.compile(
+    r"(?:amsiutils|amsiinitfailed|invoke-mimikatz|sekurlsa|comsvcs\.dll|minidump|"
+    r"virtualalloc|reflectivepe|frombase64string|net\.webclient|downloadstring|"
+    r"downloadfile|add-mppreference.*exclusion|set-mppreference.*disablerealtimemonitoring)",
+    re.I,
+)
+RECON_CMD_RE = re.compile(
+    r"(?:\bwhoami\s+/(?:all|priv|groups)\b|\bnltest\s+/(?:dclist|domain_trusts)\b|"
+    r"\bnet1?\s+(?:user|group|localgroup)\b.*/domain|\bdsquery\b|\bklist\b|"
+    r"\bsharphound\b|\bbloodhound\b)",
+    re.I,
+)
 
 app = FastAPI(title="Splunk-Light HEC & Search", version="1.0.0")
 
@@ -111,17 +172,18 @@ def _record_audit(
 
 
 def _default_rules() -> list[tuple[str, str, dict[str, Any]]]:
+    empty = {"required_any": [], "exclusions": []}
     return [
-        (
-            EMAIL_RULE,
-            "Inbound external email sender using an uncommon top-level domain.",
-            {"required_any": [], "exclusions": []},
-        ),
-        (
-            PROCESS_RULE,
-            "Sysmon process creation with an uncommon or suspicious parent-child relationship.",
-            {"required_any": [], "exclusions": []},
-        ),
+        (EMAIL_RULE, "Inbound external email sender using an uncommon top-level domain.", empty),
+        (PROCESS_RULE, "Process creation (EventID 1 / 4688) with an uncommon or suspicious parent-child relationship.", empty),
+        (ENCODED_PS_RULE, "PowerShell launched with Base64-encoded commands, IEX/download cradle, or hidden bypass flags.", empty),
+        (LOLBIN_RULE, "Living-off-the-land binary (certutil, bitsadmin, mshta, regsvr32, rundll32, installutil, wmic) with suspicious arguments.", empty),
+        (LSASS_ACCESS_RULE, "Sysmon EventID 10 ProcessAccess targeting lsass.exe with credential-read GrantedAccess mask.", empty),
+        (REMOTE_THREAD_RULE, "Sysmon EventID 8 CreateRemoteThread from an uncommon source process or targeting sensitive binaries.", empty),
+        (PS_SCRIPTBLOCK_RULE, "PowerShell EventID 4104 ScriptBlock containing AMSI bypass, download cradle, injection, or credential-dumping keywords.", empty),
+        (SCHTASK_RULE, "Scheduled task created via Security EventID 4698 or schtasks.exe /create.", empty),
+        (SERVICE_INSTALL_RULE, "New Windows service installed (System EventID 7045 or Security EventID 4697).", empty),
+        (RECON_RULE, "Active Directory / host discovery commands (whoami /all, nltest, net /domain, dsquery, klist, SharpHound).", empty),
     ]
 
 
@@ -282,6 +344,20 @@ def _basename(value: Any) -> str:
     return _text(value).replace("\\", "/").rsplit("/", 1)[-1].lower()
 
 
+def _event_host(payload: dict[str, Any], event: dict[str, Any]) -> str:
+    # Prefer actual endpoint hostname (Hostname/Computer/winlog.computer_name/host.name)
+    # over WEC/log-collector payload["host"] (e.g. wec.internal.cloudapp.net).
+    endpoint = _first(event, "Hostname", "Computer", "winlog.computer_name", "host.name", "host.hostname")
+    if isinstance(endpoint, dict):
+        endpoint = endpoint.get("name") or endpoint.get("hostname") or ""
+    if endpoint:
+        return _text(endpoint, 255)
+    ev_host = event.get("host")
+    if isinstance(ev_host, dict):
+        ev_host = ev_host.get("name") or ev_host.get("hostname") or ""
+    return _text(ev_host or payload.get("host") or "", 255)
+
+
 def _extract_columns(payload: dict[str, Any]) -> dict[str, str]:
     event = payload.get("event")
     if isinstance(event, str):
@@ -292,14 +368,18 @@ def _extract_columns(payload: dict[str, Any]) -> dict[str, str]:
         except json.JSONDecodeError:
             pass
     event = event if isinstance(event, dict) else {}
-    process_name = _basename(_first(event, "process.name", "process_name", "Image", "NewProcessName"))
+    process_name = _basename(_first(
+        event, "process.name", "process_name", "Image", "NewProcessName",
+        "winlog.event_data.Image", "winlog.event_data.NewProcessName",
+    ))
     parent = _basename(_first(
-        event, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName"
+        event, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName",
+        "winlog.event_data.ParentImage", "winlog.event_data.ParentProcessName",
     ))
     return {
-        "host": _text(payload.get("host") or _first(event, "host.name", "host", "Computer", "Hostname"), 255),
-        "source": _text(payload.get("source") or _first(event, "SourceName", "Channel"), 255),
-        "sourcetype": _text(payload.get("sourcetype") or _first(event, "Channel", "SourceName"), 255),
+        "host": _event_host(payload, event),
+        "source": _text(payload.get("source") or _first(event, "SourceName", "Channel", "winlog.channel", "winlog.provider_name"), 255),
+        "sourcetype": _text(payload.get("sourcetype") or _first(event, "Channel", "winlog.channel", "SourceName"), 255),
         "sender": _text(_first(event, "sender", "email.sender", "from", "mail.from"), 320),
         "process_name": process_name,
         "parent_process": parent,
@@ -367,45 +447,125 @@ def _match_tuning(rule_name: str, event: dict[str, Any], tuning: dict[str, Any])
             indicators = _email_indicators(event)
             if not any(indicators.get(item, False) for item in requirements):
                 return False
-    if rule_name == PROCESS_RULE:
-        process_name = _basename(_first(event, "process.name", "process_name", "Image", "NewProcessName"))
-        command = _text(_first(event, "process.command_line", "command_line", "CommandLine"), 4000).lower()
-        for exclusion in tuning.get("exclusions") or []:
-            if (
-                process_name == exclusion.get("process_name", "").lower()
-                and exclusion.get("command_line_contains", "").lower() in command
-            ):
-                return False
+    exclusions = tuning.get("exclusions") or []
+    if not exclusions:
+        return True
+    process_name = _basename(_first(event, "process.name", "process_name", "Image", "NewProcessName", "winlog.event_data.Image"))
+    parent_name = _basename(_first(event, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName"))
+    source_image = _basename(_first(event, "SourceImage", "winlog.event_data.SourceImage"))
+    target_image = _basename(_first(event, "TargetImage", "winlog.event_data.TargetImage"))
+    command = _text(_first(event, "process.command_line", "command_line", "CommandLine", "ProcessCommandLine", "winlog.event_data.CommandLine", "ScriptBlockText"), 4000).lower()
+    host = _text(_first(event, "Hostname", "Computer", "winlog.computer_name", "host.name", "host"), 255).lower()
+    user = _text(_first(event, "user.name", "user", "User", "SubjectUserName", "TargetUserName"), 255).lower()
+    sender = _text(_first(event, "sender", "email.sender", "from"), 320).lower()
+    for ex in exclusions:
+        if not isinstance(ex, dict) or not ex:
+            continue
+        matched = True
+        if ex.get("process_name") and process_name != str(ex["process_name"]).lower():
+            matched = False
+        if ex.get("parent_process") and parent_name != str(ex["parent_process"]).lower():
+            matched = False
+        if ex.get("source_image") and source_image != str(ex["source_image"]).lower():
+            matched = False
+        if ex.get("target_image") and target_image != str(ex["target_image"]).lower():
+            matched = False
+        if ex.get("command_line_contains") and str(ex["command_line_contains"]).lower() not in command:
+            matched = False
+        if ex.get("host") and str(ex["host"]).lower() not in host:
+            matched = False
+        if ex.get("user") and str(ex["user"]).lower() not in user:
+            matched = False
+        if ex.get("sender") and str(ex["sender"]).lower() not in sender:
+            matched = False
+        if matched:
+            return False
     return True
+
+
+def _get_event_code(event: dict[str, Any]) -> str:
+    val = _first(event, "EventCode", "EventID", "event.code", "event_code", "winlog.event_id")
+    return str(val).strip() if val not in (None, "") else ""
 
 
 def _detection_matches(rule_name: str, payload: dict[str, Any], columns: dict[str, str]) -> bool:
     event = payload.get("event")
     if not isinstance(event, dict):
         event = {}
-    datasource = _text(_first(event, "datasource", "category", "event_type")).lower()
-    sourcetype = columns["sourcetype"].lower()
     if rule_name == EMAIL_RULE:
         sender = columns["sender"]
-        if not sender or not _is_external_sender(event, sender) or not _unusual_tld(sender):
-            return False
-        return True
+        return bool(sender and _is_external_sender(event, sender) and _unusual_tld(sender))
+
+    event_code = _get_event_code(event)
+    parent = columns["parent_process"]
+    child = columns["process_name"]
+    cmd = _text(_first(
+        event, "process.command_line", "command_line", "CommandLine",
+        "ProcessCommandLine", "winlog.event_data.CommandLine", "winlog.event_data.ProcessCommandLine",
+    ), 4000)
+    is_proc_create = event_code in {"1", "4688"}
+
     if rule_name == PROCESS_RULE:
-        event_code = str(_first(event, "EventCode", "EventID", "event.code", "event_code"))
-        is_process_event = (
-            event_code == "1"
-            or "sysmon" in sourcetype
-            or "sysmon" in columns["source"].lower()
-            or datasource in {"sysmon", "endpoint", "process"}
-        )
-        if not is_process_event or not columns["process_name"]:
+        # Strictly process creation (EventID 1 / 4688) to avoid 100% FP floods on EventID 7/11/12/13 svchost rows.
+        if not is_proc_create or not child:
             return False
-        parent = columns["parent_process"]
-        child = columns["process_name"]
-        suspicious = (parent, child) in SUSPICIOUS_PARENT_CHILD or (
-            child == "svchost.exe" and parent != "services.exe"
+        return (parent, child) in SUSPICIOUS_PARENT_CHILD or (
+            child == "svchost.exe" and bool(parent) and parent != "services.exe"
         )
-        return suspicious
+
+    if rule_name == ENCODED_PS_RULE:
+        if not is_proc_create or child not in {"powershell.exe", "pwsh.exe", "powershell_ise.exe"}:
+            return False
+        return bool(ENCODED_PS_RE.search(cmd))
+
+    if rule_name == LOLBIN_RULE:
+        if not is_proc_create or not child:
+            return False
+        for bin_name, pattern in LOLBIN_CMD_RULES:
+            if child == bin_name and pattern.search(cmd):
+                return True
+        return False
+
+    if rule_name == LSASS_ACCESS_RULE:
+        if event_code != "10":
+            return False
+        target = _basename(_first(event, "TargetImage", "winlog.event_data.TargetImage"))
+        if target != "lsass.exe":
+            return False
+        src = _basename(_first(event, "SourceImage", "winlog.event_data.SourceImage"))
+        if src in LSASS_BENIGN_SOURCES:
+            return False
+        access = str(_first(event, "GrantedAccess", "winlog.event_data.GrantedAccess")).strip().lower()
+        return access in LSASS_SUSPICIOUS_ACCESS
+
+    if rule_name == REMOTE_THREAD_RULE:
+        if event_code != "8":
+            return False
+        src = _basename(_first(event, "SourceImage", "winlog.event_data.SourceImage"))
+        target = _basename(_first(event, "TargetImage", "winlog.event_data.TargetImage"))
+        if not src or src in REMOTE_THREAD_BENIGN_SOURCES:
+            return False
+        return bool(target)
+
+    if rule_name == PS_SCRIPTBLOCK_RULE:
+        if event_code != "4104":
+            return False
+        sb = _text(_first(event, "ScriptBlockText", "winlog.event_data.ScriptBlockText", "Message"), 8000)
+        return bool(PS_SCRIPTBLOCK_RE.search(sb))
+
+    if rule_name == SCHTASK_RULE:
+        if event_code == "4698":
+            return True
+        return is_proc_create and child == "schtasks.exe" and "/create" in cmd.lower()
+
+    if rule_name == SERVICE_INSTALL_RULE:
+        return event_code in {"7045", "4697"}
+
+    if rule_name == RECON_RULE:
+        if not is_proc_create or not cmd:
+            return False
+        return bool(RECON_CMD_RE.search(cmd))
+
     return False
 
 
@@ -415,12 +575,13 @@ def _ingest(connection: sqlite3.Connection, payload: dict[str, Any]) -> dict[str
     if len(serialized.encode("utf-8")) > MAX_EVENT_BYTES:
         raise HTTPException(status_code=413, detail=f"Event exceeds {MAX_EVENT_BYTES} byte limit")
     columns = _extract_columns(payload)
+    event_time_iso = _event_time(payload.get("time"))
     cursor = connection.execute(
         """INSERT INTO events
            (event_time, host, source, sourcetype, sender, process_name, parent_process, event_json, ingested_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
-            _event_time(payload.get("time")),
+            event_time_iso,
             columns["host"],
             columns["source"],
             columns["sourcetype"],
@@ -433,11 +594,25 @@ def _ingest(connection: sqlite3.Connection, payload: dict[str, Any]) -> dict[str
     )
     event_id = int(cursor.lastrowid)
     alerts = []
+    ev_dict = event if isinstance(event, dict) else {}
+    cmd_sig = _text(_first(ev_dict, "process.command_line", "command_line", "CommandLine", "ProcessCommandLine"), 120).lower()
+    time_bucket = event_time_iso[:16]  # minute bucket to dedup simultaneous EventID 1 + 4688
     for row in connection.execute("SELECT * FROM rules WHERE enabled=1"):
         tuning = json.loads(row["tuning_json"])
         if _detection_matches(row["rule_name"], payload, columns) and _match_tuning(
-            row["rule_name"], event if isinstance(event, dict) else {}, tuning
+            row["rule_name"], ev_dict, tuning
         ):
+            # Dedup simultaneous Sysmon 1 + Security 4688 alerts for the same execution
+            if _get_event_code(ev_dict) in {"1", "4688"} and columns["process_name"]:
+                existing = connection.execute(
+                    """SELECT a.details_json FROM alerts a JOIN events e ON e.id=a.event_id
+                       WHERE a.rule_name=? AND a.status='OPEN' AND e.host=? AND e.process_name=?
+                         AND substr(e.event_time, 1, 16)=?
+                       LIMIT 10""",
+                    (row["rule_name"], columns["host"], columns["process_name"], time_bucket),
+                ).fetchall()
+                if any((json.loads(r["details_json"]).get("cmd_sig") or "") == cmd_sig for r in existing):
+                    continue
             alert_id = str(uuid.uuid4())
             details = {
                 "event_id": event_id,
@@ -445,6 +620,7 @@ def _ingest(connection: sqlite3.Connection, payload: dict[str, Any]) -> dict[str
                 "sender": columns["sender"],
                 "process_name": columns["process_name"],
                 "parent_process": columns["parent_process"],
+                "cmd_sig": cmd_sig,
             }
             connection.execute(
                 """INSERT INTO alerts(alert_id, event_id, rule_name, status, details_json, created_at)
@@ -668,22 +844,16 @@ async def _auto_forward_loop() -> None:
 
 
 RULE_METADATA: dict[str, dict[str, str]] = {
-    EMAIL_RULE: {
-        "rule_id": "SOC-RULE-001",
-        "severity": "MEDIUM",
-        "datasource": "email",
-        "mitre_tactic": "Initial Access",
-        "mitre_technique": "T1566 - Phishing",
-        "author": "SOC BootCamp",
-    },
-    PROCESS_RULE: {
-        "rule_id": "SOC-RULE-002",
-        "severity": "HIGH",
-        "datasource": "sysmon",
-        "mitre_tactic": "Execution",
-        "mitre_technique": "T1059 / T1055",
-        "author": "SOC BootCamp",
-    },
+    EMAIL_RULE: {"rule_id": "SOC-RULE-001", "severity": "MEDIUM", "datasource": "email", "mitre_tactic": "Initial Access", "mitre_technique": "T1566 - Phishing", "author": "SOC BootCamp"},
+    PROCESS_RULE: {"rule_id": "SOC-RULE-002", "severity": "HIGH", "datasource": "sysmon", "mitre_tactic": "Execution", "mitre_technique": "T1059 / T1204", "author": "SOC BootCamp"},
+    ENCODED_PS_RULE: {"rule_id": "SOC-RULE-003", "severity": "HIGH", "datasource": "sysmon", "mitre_tactic": "Execution", "mitre_technique": "T1059.001 - PowerShell", "author": "SOC BootCamp"},
+    LOLBIN_RULE: {"rule_id": "SOC-RULE-004", "severity": "HIGH", "datasource": "sysmon", "mitre_tactic": "Defense Evasion", "mitre_technique": "T1218 / T1105", "author": "SOC BootCamp"},
+    LSASS_ACCESS_RULE: {"rule_id": "SOC-RULE-005", "severity": "CRITICAL", "datasource": "sysmon", "mitre_tactic": "Credential Access", "mitre_technique": "T1003.001 - LSASS Memory", "author": "SOC BootCamp"},
+    REMOTE_THREAD_RULE: {"rule_id": "SOC-RULE-006", "severity": "HIGH", "datasource": "defense_evasion", "mitre_tactic": "Defense Evasion", "mitre_technique": "T1055 - Process Injection", "author": "SOC BootCamp"},
+    PS_SCRIPTBLOCK_RULE: {"rule_id": "SOC-RULE-007", "severity": "HIGH", "datasource": "powershell", "mitre_tactic": "Execution", "mitre_technique": "T1059.001 - ScriptBlock", "author": "SOC BootCamp"},
+    SCHTASK_RULE: {"rule_id": "SOC-RULE-008", "severity": "MEDIUM", "datasource": "security", "mitre_tactic": "Persistence", "mitre_technique": "T1053.005 - Scheduled Task", "author": "SOC BootCamp"},
+    SERVICE_INSTALL_RULE: {"rule_id": "SOC-RULE-009", "severity": "MEDIUM", "datasource": "system", "mitre_tactic": "Persistence", "mitre_technique": "T1543.003 - Windows Service", "author": "SOC BootCamp"},
+    RECON_RULE: {"rule_id": "SOC-RULE-010", "severity": "LOW", "datasource": "sysmon", "mitre_tactic": "Discovery", "mitre_technique": "T1087 / T1016 / T1033", "author": "SOC BootCamp"},
 }
 
 
@@ -735,7 +905,26 @@ def _render_rule_spl(rule_name: str, tuning: dict[str, Any]) -> str:
         lines.append("| table _time host parent proc cmd")
         return "\n".join(lines)
 
-    return f'index=main rule_name="{rule_name}"'
+    spl_templates = {
+        ENCODED_PS_RULE: 'index=main EventID IN (1,4688) proc IN ("powershell.exe","pwsh.exe")\n| where match(cmd, "(?i)(-enc|-encodedcommand|frombase64string|downloadstring|-w\\\\s+hidden)")\n| table _time host parent proc cmd',
+        LOLBIN_RULE: 'index=main EventID IN (1,4688) proc IN ("certutil.exe","bitsadmin.exe","mshta.exe","regsvr32.exe","rundll32.exe","installutil.exe","wmic.exe")\n| where match(cmd, "(?i)(urlcache|transfer|comsvcs|minidump|javascript:|vbscript:|scrobj|http://|https://)")\n| table _time host parent proc cmd',
+        LSASS_ACCESS_RULE: 'index=main EventID=10 TargetImage="*\\\\lsass.exe"\n| where NOT SourceImage IN ("*\\\\csrss.exe","*\\\\wininit.exe","*\\\\lsass.exe","*\\\\msmpeng.exe")\n| where GrantedAccess IN ("0x1010","0x1038","0x1410","0x1438","0x143a","0x1f0fff","0x1fffff")\n| table _time host SourceImage TargetImage GrantedAccess',
+        REMOTE_THREAD_RULE: 'index=main EventID=8\n| where NOT SourceImage IN ("*\\\\csrss.exe","*\\\\wininit.exe","*\\\\winlogon.exe","*\\\\lsass.exe","*\\\\services.exe","*\\\\svchost.exe")\n| table _time host SourceImage TargetImage',
+        PS_SCRIPTBLOCK_RULE: 'index=main EventID=4104\n| where match(ScriptBlockText, "(?i)(amsiutils|amsiinitfailed|invoke-mimikatz|comsvcs|minidump|virtualalloc|frombase64string|downloadstring)")\n| table _time host ScriptBlockText',
+        SCHTASK_RULE: 'index=main (EventID=4698 OR (EventID IN (1,4688) proc="schtasks.exe" cmd="*/create*"))\n| table _time host proc cmd',
+        SERVICE_INSTALL_RULE: 'index=main EventID IN (7045,4697)\n| table _time host ServiceName ImagePath',
+        RECON_RULE: 'index=main EventID IN (1,4688)\n| where match(cmd, "(?i)(whoami\\\\s+/(all|priv|groups)|nltest|net1?\\\\s+(user|group|localgroup).*/domain|dsquery|klist|sharphound)")\n| table _time host parent proc cmd',
+    }
+    base_spl = spl_templates.get(rule_name, f'index=main rule_name="{rule_name}"')
+    exclusions = tuning.get("exclusions") or []
+    if exclusions:
+        parts = [base_spl, '`comment("HITL-approved exclusions")`']
+        for ex in exclusions:
+            clauses = [f'{k}!="*{str(v)}*"' for k, v in ex.items() if v]
+            if clauses:
+                parts.append("| search " + " OR ".join(clauses))
+        return "\n".join(parts)
+    return base_spl
 
 
 def _render_rule_sigma(rule_name: str, description: str, meta: dict[str, str], tuning: dict[str, Any]) -> str:
@@ -852,7 +1041,25 @@ def _render_rule_sigma(rule_name: str, description: str, meta: dict[str, str], t
         ])
         return "\n".join(lines)
 
-    return f"title: {rule_name}\nid: {rid}\ndescription: {description}\nlevel: {level}"
+    lines = [
+        f"title: {rule_name}",
+        f"id: {rid}",
+        "status: test",
+        f"description: {description}",
+        f"author: {meta['author']}",
+        f"level: {level}",
+        "logsource:",
+        "    product: windows",
+        f"    category: {meta.get('datasource', 'sysmon')}",
+        "tags:",
+        f"    - attack.{meta.get('mitre_tactic', 'execution').lower().replace(' ', '_')}",
+    ]
+    exclusions = tuning.get("exclusions") or []
+    if exclusions:
+        lines.append("# HITL-approved exclusions:")
+        for idx, ex in enumerate(exclusions, start=1):
+            lines.append(f"#   filter_tuned_{idx}: {json.dumps(ex)}")
+    return "\n".join(lines)
 
 
 RULE_AUDIT_ACTIONS = (
@@ -2038,11 +2245,6 @@ def list_alerts(status: str | None = None):
 def _apply_tuning(rule_name: str, current: dict[str, Any], proposed: str) -> tuple[dict[str, Any], bool]:
     updated = json.loads(json.dumps(current))
     normalized = proposed.lower()
-    if rule_name == PROCESS_RULE and "svchost.exe" in normalized and "-k wsappx" in normalized:
-        exclusion = {"process_name": "svchost.exe", "command_line_contains": "-k wsappx"}
-        if exclusion not in updated.setdefault("exclusions", []):
-            updated["exclusions"].append(exclusion)
-        return updated, True
     if rule_name == EMAIL_RULE:
         supported = [
             field for field in ("has_link", "has_attachment", "spf_dmarc_fail")
@@ -2051,6 +2253,35 @@ def _apply_tuning(rule_name: str, current: dict[str, Any], proposed: str) -> tup
         if supported:
             updated["required_any"] = supported
             return updated, True
+
+    # Generic structured exclusion parser across ALL detection rules
+    exclusion: dict[str, str] = {}
+    if rule_name == PROCESS_RULE and "svchost.exe" in normalized and "-k wsappx" in normalized:
+        exclusion = {"process_name": "svchost.exe", "command_line_contains": "-k wsappx"}
+    else:
+        field_patterns = (
+            ("process_name", r'\b(?:process\.name|process_name|image)\s*(?:=|:)\s*["\']([^"\']+)["\']'),
+            ("parent_process", r'\b(?:process\.parent\.name|parent_process|parentimage)\s*(?:=|:)\s*["\']([^"\']+)["\']'),
+            ("source_image", r'\b(?:source_image|sourceimage)\s*(?:=|:)\s*["\']([^"\']+)["\']'),
+            ("target_image", r'\b(?:target_image|targetimage)\s*(?:=|:)\s*["\']([^"\']+)["\']'),
+            ("command_line_contains", r'\b(?:process\.command_line|command_line|commandline)\s*(?:=|:|like)\s*["\']\*?%?([^"\'%*]+)\*?%?["\']'),
+            ("host", r'\b(?:host\.name|host|hostname)\s*(?:=|:)\s*["\']([^"\']+)["\']'),
+            ("user", r'\b(?:user\.name|user)\s*(?:=|:)\s*["\']([^"\']+)["\']'),
+            ("sender", r'\b(?:sender|from)\s*(?:=|:)\s*["\']([^"\']+)["\']'),
+        )
+        for key, pat in field_patterns:
+            m = re.search(pat, proposed, re.I)
+            if m and m.group(1).strip():
+                val = m.group(1).strip()
+                if key in {"process_name", "parent_process", "source_image", "target_image"}:
+                    val = _basename(val)
+                exclusion[key] = val[:200]
+    if exclusion:
+        ex_list = updated.setdefault("exclusions", [])
+        if exclusion not in ex_list:
+            ex_list.append(exclusion)
+            return updated, True
+        return updated, False
     return updated, False
 
 
@@ -2211,13 +2442,13 @@ def _normalize_alert(alert_id: str, rule_name: str, event: dict[str, Any], times
     datasource = "email" if rule_name == EMAIL_RULE else "sysmon"
     details = dict(event) if isinstance(event, dict) else {"content": str(event)}
     details["alert_id"] = alert_id
-    details.setdefault("host.name", _text(_first(event, "host.name", "host", "Computer", "Hostname"), 255))
+    details["host.name"] = _event_host({}, event if isinstance(event, dict) else {})
     details.setdefault("sender", _text(_first(event, "sender", "email.sender", "from"), 320))
     details.setdefault("recipient", _text(_first(event, "recipient", "email.recipient", "to"), 320))
     details.setdefault("subject", _text(_first(event, "subject", "email.subject"), 500))
     details.setdefault("process.name", _basename(_first(event, "process.name", "process_name", "Image", "NewProcessName")))
     details.setdefault("process.parent.name", _basename(_first(event, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName")))
-    details.setdefault("process.command_line", _text(_first(event, "process.command_line", "command_line", "CommandLine"), 2000))
+    details.setdefault("process.command_line", _text(_first(event, "process.command_line", "command_line", "CommandLine", "ProcessCommandLine"), 2000))
     return {
         "datasource": datasource,
         "timestamp": timestamp,

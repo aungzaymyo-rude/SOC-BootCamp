@@ -1,0 +1,56 @@
+{
+  "pipeline_version": "v3_phase1_antigravity",
+  "total_manifest_entries": 20310,
+  "total_valid_files_on_disk": 20287,
+  "unique_deduplicated_rules": 12002,
+  "total_sft_instruction_pairs": 30239,
+  "breakdown_by_paradigm": {
+    "declarative_siem": 17057,
+    "out_of_core": 3230
+  },
+  "breakdown_by_schema_type": {
+    "sigma": 5127,
+    "splunk_spl": 3549,
+    "elastic_esql": 825,
+    "elastic_eql": 2435,
+    "elastic_ml": 318,
+    "elastic_kuery": 1897,
+    "sublime_mql": 1427,
+    "panther_metadata": 1485,
+    "anvilogic_snowflake": 761,
+    "anvilogic_splunk": 2461,
+    "elastic_lucene": 2
+  },
+  "breakdown_by_task": {
+    "rule_synthesis_ir": 9591,
+    "blind_ttp_and_explain": 9591,
+    "rule_optimization": 1467,
+    "schema_conditioned_adapt": 9590
+  },
+  "breakdown_by_source_repo": {
+    "SigmaHQ/sigma": 5127,
+    "splunk/security_content": 3549,
+    "elastic/detection-rules": 5477,
+    "sublime-security/sublime-rules": 1423,
+    "panther-labs/panther-analysis": 1489,
+    "anvilogic-forge/armory": 3222
+  },
+  "breakdown_by_sheet_tactic": {
+    "Reconnaissance": 101,
+    "Resource Development": 107,
+    "Initial Access": 2646,
+    "Execution": 2257,
+    "Persistence": 2677,
+    "Privilege Escalation": 2567,
+    "Stealth": 3287,
+    "Defense Impairment": 1084,
+    "Credential Access": 1339,
+    "Discovery": 991,
+    "Lateral Movement": 592,
+    "Collection": 498,
+    "Command and Control": 850,
+    "Exfiltration": 366,
+    "Impact": 530,
+    "Unmapped": 395
+  }
+}

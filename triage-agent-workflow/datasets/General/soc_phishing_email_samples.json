@@ -1,0 +1,202 @@
+[
+  {
+    "time": "2026-12-17T11:32:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "security-alert@m365-verify-login-xyz.invalid",
+      "recipient": "grace@example.com",
+      "reply_to": "harvest@drop-box-mail-top.invalid",
+      "subject": "Action Required: Password expires in 2 hours",
+      "body_text": "Your Microsoft 365 password will expire. Sign in immediately at https://m365-sso-reset.invalid/auth to retain access.",
+      "urls": [
+        "https://m365-sso-reset.invalid/auth"
+      ],
+      "has_link": true,
+      "has_attachment": false,
+      "url_count": 1,
+      "auth_result": "spf=fail; dkim=fail; dmarc=fail"
+    }
+  },
+  {
+    "time": "2026-12-17T11:47:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "accounts@vendor-billing-hub-click.invalid",
+      "recipient": "finance@example.com",
+      "subject": "Overdue Invoice #INV-99281 - Wire Transfer Required",
+      "body_text": "Attached is the revised bank account statement. Please remit 42800 today.",
+      "has_link": false,
+      "has_attachment": true,
+      "attachment_count": 1,
+      "attachment": "INV-99281_Revised.pdf.html",
+      "auth_result": "spf=softfail; dmarc=fail"
+    }
+  },
+  {
+    "time": "2026-12-17T12:12:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "noreply@shipping-track-express-zip.invalid",
+      "recipient": "ops@example.com",
+      "subject": "Delivery Failed: Confirm Address",
+      "body_text": "Track your parcel here: https://parcel-confirm.invalid/pkg/88412",
+      "urls": [
+        "https://parcel-confirm.invalid/pkg/88412"
+      ],
+      "has_link": true,
+      "has_attachment": false,
+      "url_count": 1,
+      "auth_result": "spf=fail; dmarc=none"
+    }
+  },
+  {
+    "time": "2026-12-17T12:27:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "ceo-office@exec-private-desk-work.invalid",
+      "recipient": "finance@example.com",
+      "subject": "Quick favor - are you at your desk?",
+      "body_text": "I am in a board meeting and cannot take calls. Please reply when free so I can share an urgent vendor payment.",
+      "has_link": false,
+      "has_attachment": false,
+      "url_count": 0,
+      "auth_result": "spf=pass; dmarc=pass"
+    }
+  },
+  {
+    "time": "2026-12-17T12:42:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "noreply@status-updates-online.invalid",
+      "recipient": "devops@example.com",
+      "subject": "Monthly Uptime Report - 99.98%",
+      "body_text": "All monitored endpoints met SLA in November. No action required.",
+      "has_link": false,
+      "has_attachment": false,
+      "url_count": 0,
+      "auth_result": "spf=pass; dkim=pass; dmarc=pass"
+    }
+  },
+  {
+    "time": "2026-12-17T13:02:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "voicemail@pbx-notify-rest.invalid",
+      "recipient": "sales@example.com",
+      "subject": "New Voicemail (0:47) from +1-555-0199",
+      "body_text": "Listen to your voicemail recording at https://pbx-audio.invalid/listen?id=441 or open the attached HTML player.",
+      "urls": [
+        "https://pbx-audio.invalid/listen?id=441"
+      ],
+      "has_link": true,
+      "has_attachment": true,
+      "attachment_count": 1,
+      "url_count": 1,
+      "attachment": "voicemail_047.htm",
+      "auth_result": "spf=fail; dmarc=fail"
+    }
+  },
+  {
+    "time": "2026-12-17T13:17:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "docusign-share@sign-doc-portal-mov.invalid",
+      "recipient": "legal@example.com",
+      "subject": "Document Ready for Signature: NDA_2026.pdf",
+      "body_text": "Review and sign: https://docusign-review.invalid/doc/9012",
+      "urls": [
+        "https://docusign-review.invalid/doc/9012"
+      ],
+      "has_link": true,
+      "has_attachment": false,
+      "url_count": 1,
+      "auth_result": "spf=softfail; dmarc=fail"
+    }
+  },
+  {
+    "time": "2026-12-17T13:32:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "newsletter@design-weekly.com",
+      "recipient": "grace@example.com",
+      "subject": "Design Weekly Issue 108",
+      "body_text": "Top UI patterns this week.",
+      "has_link": false,
+      "has_attachment": false,
+      "url_count": 0,
+      "auth_result": "spf=pass; dmarc=pass"
+    }
+  },
+  {
+    "time": "2026-12-17T13:40:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "support@github-security-check-top.invalid",
+      "recipient": "devops@example.com",
+      "subject": "SSH key removed from your repository",
+      "body_text": "Verify recent token activity: https://gh-token-audit.invalid/verify (source IP 8.8.8.8).",
+      "urls": [
+        "https://gh-token-audit.invalid/verify"
+      ],
+      "ip": "8.8.8.8",
+      "has_link": true,
+      "has_attachment": false,
+      "url_count": 1,
+      "auth_result": "spf=fail; dmarc=fail"
+    }
+  },
+  {
+    "time": "2026-12-17T13:52:39.321672+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "events@cloud-summit-buzz.invalid",
+      "recipient": "sales@example.com",
+      "subject": "Thank you for visiting our booth",
+      "body_text": "Great meeting your team. Let us know if you would like a follow-up call.",
+      "has_link": false,
+      "has_attachment": false,
+      "url_count": 0,
+      "auth_result": "spf=pass; dmarc=pass"
+    }
+  }
+]

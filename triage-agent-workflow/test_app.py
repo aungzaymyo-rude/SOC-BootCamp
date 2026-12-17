@@ -416,7 +416,7 @@ class HumanReviewTests(unittest.TestCase):
         self.assertEqual(response.json()["writeback"]["status"], "COMPLETED")
         self.assertEqual(CASES_DB[self.case_id]["audit_log"][0]["writeback"]["status"], "COMPLETED")
 
-    def test_process_playbook_elevates_verdict_and_hands_iocs_to_phishtool(self):
+    def test_process_playbook_elevates_verdict_and_hands_iocs_to_vt(self):
         playbook = {
             "status": "ok",
             "command_analysis": {
@@ -429,11 +429,21 @@ class HumanReviewTests(unittest.TestCase):
             "correlated_emails": {"match_count": 1, "matches": [{"sender": "bad@phish.invalid"}]},
             "extracted_network_iocs": {"urls": ["https://drop.invalid/x.ps1"], "domains": ["drop.invalid"], "ips": []},
         }
+        vt_result = {
+            "status": "ok",
+            "checked_count": 1,
+            "malicious_count": 0,
+            "suspicious_count": 0,
+            "lookups": [{"status": "skipped_non_routable", "ioc": "https://drop.invalid/x.ps1", "verdict": "SKIPPED"}],
+        }
         with patch.object(triage_app, "TOOL_GATEWAY_URL", "http://tool-gateway:8020"), \
              patch.object(triage_app, "LLM_CONFIGURED", False), \
              patch("app.query_splunk_context", new_callable=AsyncMock, return_value={"status": "ok", "events": [], "active_rules": []}), \
              patch("app.run_process_playbook", new_callable=AsyncMock, return_value=playbook), \
-             patch("app.query_phishtool", new_callable=AsyncMock, return_value={"status": "ok", "job_id": "j-ioc", "report": {"risk": {"score": 40, "severity": "SUSPICIOUS"}}}) as phish_mock:
+             patch("app.run_custom_ioc_lookup", new_callable=AsyncMock, return_value={"status": "ok", "checked_count": 1, "hit_count": 0, "hits": [], "lookups": []}) as ioc_lk_mock, \
+             patch("app.run_custom_ioc_store", new_callable=AsyncMock, return_value={"status": "ok", "stored_count": 1, "verdict": "MALICIOUS", "ttl_days": 90, "items": []}) as ioc_st_mock, \
+             patch("app.run_vt_enrichment", new_callable=AsyncMock, return_value=vt_result) as vt_mock, \
+             patch("app.query_phishtool", new_callable=AsyncMock) as phish_mock:
             res = self.client.post(
                 "/triage",
                 json={
@@ -451,7 +461,13 @@ class HumanReviewTests(unittest.TestCase):
         case = res.json()
         self.assertIn("True Positive", case["structured_result"]["verdict"])
         self.assertEqual(case["playbook_context"]["command_analysis"]["risk_score"], 85)
-        self.assertIn("https://drop.invalid/x.ps1", phish_mock.call_args.kwargs["extra_iocs"]["urls"])
+        self.assertEqual(case["phishtool_context"]["status"], "not_in_playbook")
+        self.assertEqual(case["vt_context"]["checked_count"], 1)
+        phish_mock.assert_not_awaited()
+        vt_mock.assert_awaited_once()
+        ioc_lk_mock.assert_awaited_once()
+        ioc_st_mock.assert_awaited_once()
+        self.assertIn("https://drop.invalid/x.ps1", vt_mock.call_args.kwargs["extra_iocs"]["urls"])
         CASES_DB.pop(case["case_id"], None)
 
     def test_playbooks_catalog_and_matching(self):
@@ -461,8 +477,14 @@ class HumanReviewTests(unittest.TestCase):
 
         res = self.client.get("/api/playbooks")
         self.assertEqual(res.status_code, 200)
-        ids = [p["id"] for p in res.json()["playbooks"]]
+        playbooks = res.json()["playbooks"]
+        ids = [p["id"] for p in playbooks]
         self.assertEqual(ids, ["PB-001", "PB-002", "PB-003"])
+        for pb in playbooks:
+            self.assertIsInstance(pb.get("allowed_tools"), list)
+            self.assertGreater(len(pb["allowed_tools"]), 0)
+            for step in pb["steps"]:
+                self.assertNotIn(step["lane"], {"hitl", "write"})
 
         with patch.object(triage_app, "LLM_CONFIGURED", False), \
              patch("app.query_splunk_context", new_callable=AsyncMock, return_value={"status": "ok", "events": [], "active_rules": []}), \
@@ -479,6 +501,171 @@ class HumanReviewTests(unittest.TestCase):
         self.assertFalse(any("PhishTool" in s["agent"] for s in c_sysmon["trace"]))
         for c in (c_email, c_sysmon, c_other):
             CASES_DB.pop(c["case_id"], None)
+
+    def test_confidence_guardrails_cap_benign_and_suspicious_scales(self):
+        prev_outcomes = dict(triage_app.CONFIDENCE_OUTCOMES)
+        triage_app.CONFIDENCE_OUTCOMES.clear()
+        self.addCleanup(lambda: (triage_app.CONFIDENCE_OUTCOMES.clear(), triage_app.CONFIDENCE_OUTCOMES.update(prev_outcomes)))
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        benign_alert = AlertPayload(
+            datasource="email",
+            timestamp=now_iso,
+            rule_name="External Sender + Unusual TLD",
+            details={"sender": "news@promo.invalid", "host": "mail-1", "subject": "Weekly digest"},
+        )
+        # 1. BENIGN raw 96% with all steps ok, but NO prior benign case -> capped at 89%
+        d1 = triage_app.evaluate_confidence_guardrails(
+            case_id="C-B1", pb_id="PB-001", alert=benign_alert,
+            structured_result={"verdict": "Benign / False Positive", "confidence": 96},
+            siem_context={"status": "ok"}, playbook_context={"status": "not_in_playbook"},
+            phishtool_context={"status": "ok", "report": {"risk": {"score": 5, "severity": "LOW"}}},
+            vt_context={"status": "ok", "checked_count": 1, "malicious_count": 0, "suspicious_count": 0},
+            llm_used=True,
+        )
+        self.assertEqual(d1["scale"], "BENIGN")
+        self.assertEqual(d1["confidence"], 89)
+        self.assertTrue(d1["capped"])
+        self.assertEqual(d1["band_range"], "70-89%")
+        self.assertEqual(d1["steps_label"], "STEPS_COMPLETED: 6/6")
+
+        # 2. Prior batch-closed benign case must be excluded from 90%+
+        triage_app.CONFIDENCE_OUTCOMES["CASE-OLD-BATCH"] = {
+            "case_id": "CASE-OLD-BATCH", "rule_name": "External Sender + Unusual TLD",
+            "scale": "BENIGN", "decision": "approved_all", "analyst_notes": "batch-closed by shift",
+            "fingerprint": triage_app._extract_case_fingerprint(benign_alert, now_iso),
+        }
+        d2 = triage_app.evaluate_confidence_guardrails(
+            case_id="C-B2", pb_id="PB-001", alert=benign_alert,
+            structured_result={"verdict": "Benign / False Positive", "confidence": 98},
+            siem_context={"status": "ok"}, playbook_context={"status": "not_in_playbook"},
+            phishtool_context={"status": "ok", "report": {"risk": {"score": 5, "severity": "LOW"}}},
+            vt_context={"status": "ok", "checked_count": 1, "malicious_count": 0, "suspicious_count": 0},
+            llm_used=True,
+        )
+        self.assertEqual(d2["confidence"], 89)
+        self.assertEqual(d2["excluded_closures"], 1)
+
+        # 3. Qualifying exact duplicate benign closure within 1 hour -> unlocks 98-99%
+        triage_app.CONFIDENCE_OUTCOMES["CASE-OLD-VALID"] = {
+            "case_id": "CASE-OLD-VALID", "rule_name": "External Sender + Unusual TLD",
+            "scale": "BENIGN", "decision": "approved_all", "analyst_notes": "Verified legitimate newsletter",
+            "fingerprint": triage_app._extract_case_fingerprint(benign_alert, now_iso),
+        }
+        d3 = triage_app.evaluate_confidence_guardrails(
+            case_id="C-B3", pb_id="PB-001", alert=benign_alert,
+            structured_result={"verdict": "Benign / False Positive", "confidence": 99},
+            siem_context={"status": "ok"}, playbook_context={"status": "not_in_playbook"},
+            phishtool_context={"status": "ok", "report": {"risk": {"score": 5, "severity": "LOW"}}},
+            vt_context={"status": "ok", "checked_count": 1, "malicious_count": 0, "suspicious_count": 0},
+            llm_used=True,
+        )
+        self.assertEqual(d3["confidence"], 99)
+        self.assertEqual(d3["band_range"], "98-99%")
+        self.assertEqual(d3["prior_matches"][0]["case_id"], "CASE-OLD-VALID")
+
+        # 4. SUSPICIOUS with 0 indicators -> capped at 74%; with 1 indicator -> capped at 84%
+        susp_alert = AlertPayload(datasource="firewall", rule_name="Outbound Anomaly", details={"ip": "1.2.3.4"})
+        s0 = triage_app.evaluate_confidence_guardrails(
+            case_id="C-S0", pb_id="PB-003", alert=susp_alert,
+            structured_result={"verdict": "Suspicious", "confidence": 92},
+            siem_context={"status": "ok"}, playbook_context={"status": "not_in_playbook"},
+            phishtool_context={"status": "not_in_playbook"}, vt_context={"status": "skipped_no_iocs"},
+            llm_used=True,
+        )
+        self.assertEqual(s0["scale"], "SUSPICIOUS")
+        self.assertEqual(s0["confidence"], 74)
+        self.assertEqual(s0["band_range"], "0-74%")
+
+        s1 = triage_app.evaluate_confidence_guardrails(
+            case_id="C-S1", pb_id="PB-003", alert=susp_alert,
+            structured_result={"verdict": "Suspicious", "confidence": 92},
+            siem_context={"status": "ok"}, playbook_context={"status": "not_in_playbook"},
+            phishtool_context={"status": "not_in_playbook"},
+            vt_context={"status": "ok", "checked_count": 1, "malicious_count": 3, "suspicious_count": 0},
+            llm_used=True,
+        )
+        self.assertEqual(s1["confidence"], 84)
+        self.assertEqual(s1["band_range"], "75-84%")
+
+    def test_confidence_api_and_ui_tab_track_accuracy(self):
+        prev_outcomes = dict(triage_app.CONFIDENCE_OUTCOMES)
+        prev_cases = dict(CASES_DB)
+        triage_app.CONFIDENCE_OUTCOMES.clear()
+        CASES_DB.clear()
+        self.addCleanup(lambda: (
+            triage_app.CONFIDENCE_OUTCOMES.clear(), triage_app.CONFIDENCE_OUTCOMES.update(prev_outcomes),
+            CASES_DB.clear(), CASES_DB.update(prev_cases),
+        ))
+
+        html = self.client.get("/").text
+        self.assertIn('id="confidenceView"', html)
+        self.assertIn('data-view="confidence"', html)
+
+        with TemporaryDirectory() as tmpdir, \
+             patch.object(triage_app, "CONFIDENCE_OUTCOMES_PATH", str(Path(tmpdir) / "outcomes.json")), \
+             patch.object(triage_app, "LLM_CONFIGURED", False), \
+             patch("app.query_splunk_context", new_callable=AsyncMock, return_value={"status": "ok", "events": [], "active_rules": []}):
+            c1 = self.client.post("/triage", json={"datasource": "firewall", "rule_name": "R1", "details": {"ip": "1.2.3.4"}}).json()
+            c2 = self.client.post("/triage", json={"datasource": "firewall", "rule_name": "R2", "details": {"ip": "5.6.7.8"}}).json()
+            self.client.post(f"/cases/{c1['case_id']}/review", json={"decision": "approved_all", "analyst_notes": "Confirmed"})
+            self.client.post(f"/cases/{c2['case_id']}/review", json={"decision": "escalated_override", "analyst_notes": "Overrode"})
+
+            cal = self.client.get("/api/confidence").json()
+            self.assertEqual(len(cal["bands"]["BENIGN"]), 5)
+            self.assertEqual(len(cal["bands"]["SUSPICIOUS"]), 4)
+            self.assertEqual(cal["summary"]["reviewed_cases"], 2)
+            self.assertEqual(cal["summary"]["agreed_cases"], 1)
+            self.assertEqual(cal["summary"]["overridden_cases"], 1)
+            self.assertEqual(cal["summary"]["overall_accuracy_pct"], 50.0)
+            self.assertTrue((Path(tmpdir) / "outcomes.json").exists())
+
+    def test_dynamic_workers_and_token_estimates(self):
+        prev_workers = triage_app.TRIAGE_WORKERS
+        self.addCleanup(lambda: setattr(triage_app, "TRIAGE_WORKERS", prev_workers))
+
+        html = self.client.get("/").text
+        self.assertIn('id="workerSelect"', html)
+        self.assertIn('id="queueTokenEst"', html)
+
+        with TemporaryDirectory() as tmpdir, \
+             patch.object(triage_app, "RUNTIME_CONFIG_PATH", str(Path(tmpdir) / "runtime.json")), \
+             patch.object(triage_app, "TRIAGE_CONFIG_TOKEN", ""):
+            res = self.client.post("/api/config/workers", json={"workers": 10})
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertEqual(body["workers"], 10)
+            self.assertEqual(body["token_estimates"]["workers"], 10)
+            self.assertEqual(body["token_estimates"]["est_batch_tokens"], 10 * body["token_estimates"]["avg_total_tokens"])
+            self.assertTrue(len(body["token_estimates"]["warnings"]) >= 1)
+            self.assertTrue((Path(tmpdir) / "runtime.json").exists())
+
+    def test_custom_ioc_store_skips_benign_and_vt_clean(self):
+        import asyncio
+        alert = AlertPayload(
+            datasource="email", rule_name="External Sender + Unusual TLD",
+            details={"sender": "attacker@evil.invalid", "ip": "8.8.8.8"},
+        )
+        with patch.object(triage_app, "TOOL_GATEWAY_URL", "http://tool-gateway:8020"), \
+             patch("app.gateway_invoke", new_callable=AsyncMock, return_value={"status": "ok", "action": "created"}) as gw_mock:
+            # Benign verdict must NOT auto-store
+            r_benign = asyncio.run(triage_app.run_custom_ioc_store(
+                alert, "C-1", "PB-001", {"verdict": "Benign / False Positive", "confidence": 85}, {}, {}, {}
+            ))
+            self.assertEqual(r_benign["status"], "skipped_benign")
+            gw_mock.assert_not_awaited()
+
+            # Suspicious verdict stores attacker@evil.invalid & evil.invalid, skipping 8.8.8.8 (VT CLEAN)
+            r_susp = asyncio.run(triage_app.run_custom_ioc_store(
+                alert, "C-2", "PB-001",
+                {"verdict": "Suspicious", "confidence": 82, "key_evidence": ["SPF fail"]},
+                {"malicious_count": 0, "suspicious_count": 0, "lookups": [{"ioc": "8.8.8.8", "verdict": "CLEAN"}]},
+                {}, {},
+            ))
+            self.assertEqual(r_susp["status"], "ok")
+            stored_iocs = [c.args[2]["ioc"] for c in gw_mock.call_args_list]
+            self.assertIn("attacker@evil.invalid", stored_iocs)
+            self.assertNotIn("8.8.8.8", stored_iocs)
 
 
 if __name__ == "__main__":

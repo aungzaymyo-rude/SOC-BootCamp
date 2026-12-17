@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py cmd_analyzer.py ./
 
 RUN useradd --system --uid 10004 --create-home gateway \
+ && mkdir -p /app/data \
  && chown -R gateway:gateway /app
 USER gateway
 
