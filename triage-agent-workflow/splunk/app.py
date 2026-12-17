@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
@@ -19,12 +20,19 @@ from pydantic import BaseModel, Field
 DB_PATH = Path(os.getenv("SPLUNK_DB_PATH", "data/splunk_events.db"))
 MAX_EVENT_BYTES = 128 * 1024
 MAX_HEC_BODY_BYTES = 512 * 1024
+MAX_UPLOAD_BODY_BYTES = 5 * 1024 * 1024
+MAX_UPLOAD_EVENTS = 500
 MAX_SEARCH_LIMIT = 100
 MAX_TRIAGE_EVENTS = 25
 TRIAGE_AGENT_URL = os.getenv("TRIAGE_AGENT_URL", "http://triage-agent:8000/triage")
 TRIAGE_FORWARD_TIMEOUT_SECONDS = max(
     10.0, min(600.0, float(os.getenv("TRIAGE_FORWARD_TIMEOUT_SECONDS", "480")))
 )
+AUTO_FORWARD_INTERVAL_SECONDS = max(
+    1.0, min(60.0, float(os.getenv("AUTO_FORWARD_INTERVAL_SECONDS", "5")))
+)
+_FORWARD_WAKE_EVENT: asyncio.Event | None = None
+_FORWARD_TASK: asyncio.Task[None] | None = None
 
 EMAIL_RULE = "External Sender + Unusual TLD"
 PROCESS_RULE = "Uncommon Parent-Child Process Relationship"
@@ -153,7 +161,11 @@ def init_db() -> None:
                 status TEXT NOT NULL DEFAULT 'OPEN',
                 details_json TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                closed_at TEXT NOT NULL DEFAULT ''
+                closed_at TEXT NOT NULL DEFAULT '',
+                forward_status TEXT NOT NULL DEFAULT 'PENDING',
+                triage_case_id TEXT NOT NULL DEFAULT '',
+                forwarded_at TEXT NOT NULL DEFAULT '',
+                forward_error TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts(status, created_at);
             CREATE TABLE IF NOT EXISTS audit_log (
@@ -166,6 +178,17 @@ def init_db() -> None:
             );
             """
         )
+        existing_alert_cols = {
+            row["name"] for row in connection.execute("PRAGMA table_info(alerts)").fetchall()
+        }
+        for col_name, col_def in (
+            ("forward_status", "TEXT NOT NULL DEFAULT 'PENDING'"),
+            ("triage_case_id", "TEXT NOT NULL DEFAULT ''"),
+            ("forwarded_at", "TEXT NOT NULL DEFAULT ''"),
+            ("forward_error", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col_name not in existing_alert_cols:
+                connection.execute(f"ALTER TABLE alerts ADD COLUMN {col_name} {col_def}")
         for rule_name, description, tuning in _default_rules():
             connection.execute(
                 """INSERT OR IGNORE INTO rules
@@ -274,9 +297,9 @@ def _extract_columns(payload: dict[str, Any]) -> dict[str, str]:
         event, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName"
     ))
     return {
-        "host": _text(payload.get("host") or _first(event, "host.name", "host", "Computer"), 255),
-        "source": _text(payload.get("source"), 255),
-        "sourcetype": _text(payload.get("sourcetype"), 255),
+        "host": _text(payload.get("host") or _first(event, "host.name", "host", "Computer", "Hostname"), 255),
+        "source": _text(payload.get("source") or _first(event, "SourceName", "Channel"), 255),
+        "sourcetype": _text(payload.get("sourcetype") or _first(event, "Channel", "SourceName"), 255),
         "sender": _text(_first(event, "sender", "email.sender", "from", "mail.from"), 320),
         "process_name": process_name,
         "parent_process": parent,
@@ -368,10 +391,11 @@ def _detection_matches(rule_name: str, payload: dict[str, Any], columns: dict[st
             return False
         return True
     if rule_name == PROCESS_RULE:
-        event_code = str(_first(event, "EventCode", "event.code", "event_code"))
+        event_code = str(_first(event, "EventCode", "EventID", "event.code", "event_code"))
         is_process_event = (
             event_code == "1"
             or "sysmon" in sourcetype
+            or "sysmon" in columns["source"].lower()
             or datasource in {"sysmon", "endpoint", "process"}
         )
         if not is_process_event or not columns["process_name"]:
@@ -441,42 +465,488 @@ async def require_token(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Invalid or missing Splunk token")
 
 
-async def _read_limited_body(request: Request) -> bytes:
+async def _read_limited_body(request: Request, max_bytes: int = MAX_HEC_BODY_BYTES) -> bytes:
     content_length = request.headers.get("content-length", "")
     if content_length:
         try:
-            if int(content_length) > MAX_HEC_BODY_BYTES:
-                raise HTTPException(status_code=413, detail="HEC request exceeds body size limit")
+            if int(content_length) > max_bytes:
+                raise HTTPException(status_code=413, detail="Request exceeds body size limit")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
     chunks = []
     size = 0
     async for chunk in request.stream():
         size += len(chunk)
-        if size > MAX_HEC_BODY_BYTES:
-            raise HTTPException(status_code=413, detail="HEC request exceeds body size limit")
+        if size > max_bytes:
+            raise HTTPException(status_code=413, detail="Request exceeds body size limit")
         chunks.append(chunk)
     return b"".join(chunks)
 
 
+def _auto_forward_enabled() -> bool:
+    return os.getenv("AUTO_FORWARD_ALERTS", "false").strip().lower() in {"1", "true", "yes"}
+
+
+def _triage_enqueue_url() -> str:
+    explicit = os.getenv("TRIAGE_ENQUEUE_URL", "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    base = TRIAGE_AGENT_URL.strip().rstrip("/")
+    if base.endswith("/triage"):
+        return f"{base}/enqueue"
+    return base
+
+
+def _notify_forwarder() -> None:
+    if _FORWARD_WAKE_EVENT is not None:
+        _FORWARD_WAKE_EVENT.set()
+
+
+def _parse_upload_payload(raw: bytes) -> list[dict[str, Any]]:
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Uploaded dataset is empty")
+
+    items: list[Any]
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, list):
+            items = parsed
+        elif isinstance(parsed, dict):
+            if isinstance(parsed.get("events"), list) and "event" not in parsed:
+                items = parsed["events"]
+            else:
+                items = [parsed]
+        else:
+            raise HTTPException(status_code=422, detail="Dataset JSON must be an object or array")
+    except json.JSONDecodeError:
+        items = []
+        for idx, line in enumerate(text.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                items.append(json.loads(stripped))
+            except json.JSONDecodeError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid JSON/NDJSON at line {idx}: {exc.msg}",
+                ) from exc
+
+    if not items:
+        raise HTTPException(status_code=400, detail="No events found in uploaded dataset")
+    if len(items) > MAX_UPLOAD_EVENTS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload contains {len(items)} events; maximum is {MAX_UPLOAD_EVENTS} per request",
+        )
+
+    normalized: list[dict[str, Any]] = []
+    for idx, item in enumerate(items, start=1):
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=422, detail=f"Event #{idx} must be a JSON object")
+        if "event" in item:
+            normalized.append(item)
+        else:
+            ds = str(_first(item, "datasource", "category", "event_type") or "").lower()
+            sourcetype = str(item.get("sourcetype") or _first(item, "Channel", "SourceName") or ds or "json")
+            host = str(_first(item, "host.name", "host", "Computer", "Hostname") or "")
+            source = str(item.get("source") or _first(item, "SourceName", "Channel") or "upload")
+            normalized.append(
+                {
+                    "time": item.get("time") or item.get("timestamp") or item.get("@timestamp") or item.get("EventTime"),
+                    "host": host,
+                    "source": source,
+                    "sourcetype": sourcetype,
+                    "event": item,
+                }
+            )
+    return normalized
+
+
+async def _forward_alert_to_triage(
+    alert_id: str,
+    rule_name: str,
+    event_json: str,
+    event_time: str,
+    *,
+    async_mode: bool,
+    actor: str = "splunk-light",
+) -> dict[str, Any]:
+    alert_payload = _normalize_alert(
+        alert_id,
+        rule_name,
+        json.loads(event_json),
+        event_time,
+    )
+    target_url = _triage_enqueue_url() if async_mode else TRIAGE_AGENT_URL
+    timeout = 15.0 if async_mode else TRIAGE_FORWARD_TIMEOUT_SECONDS
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
+    ) as client:
+        response = await client.post(target_url, json=alert_payload)
+        response.raise_for_status()
+        result = response.json()
+    case_id = str(result.get("case_id") or "")
+    now = _iso()
+    with _db() as connection:
+        connection.execute(
+            """UPDATE alerts
+               SET forward_status='FORWARDED', triage_case_id=?, forwarded_at=?, forward_error=''
+               WHERE alert_id=?""",
+            (case_id, now, alert_id),
+        )
+        _record_audit(
+            connection,
+            "alert_auto_forwarded" if async_mode else "alert_forwarded",
+            alert_id,
+            actor,
+            {"triage_case_id": case_id, "status_code": response.status_code, "async": async_mode},
+        )
+    return result
+
+
+async def _forward_pending_alerts(*, include_already_forwarded: bool = False) -> dict[str, Any]:
+    with _db() as connection:
+        if include_already_forwarded:
+            rows = connection.execute(
+                """SELECT a.alert_id, a.rule_name, e.event_time, e.event_json
+                   FROM alerts a JOIN events e ON e.id=a.event_id
+                   WHERE a.status='OPEN'
+                   ORDER BY a.created_at ASC LIMIT 100"""
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                """SELECT a.alert_id, a.rule_name, e.event_time, e.event_json
+                   FROM alerts a JOIN events e ON e.id=a.event_id
+                   WHERE a.status='OPEN' AND a.forward_status IN ('PENDING', 'FAILED')
+                   ORDER BY a.created_at ASC LIMIT 25"""
+            ).fetchall()
+    forwarded: list[dict[str, str]] = []
+    failed: list[dict[str, str]] = []
+    for row in rows:
+        alert_id = row["alert_id"]
+        try:
+            result = await _forward_alert_to_triage(
+                alert_id,
+                row["rule_name"],
+                row["event_json"],
+                row["event_time"],
+                async_mode=True,
+                actor="splunk-auto-forwarder",
+            )
+            forwarded.append({"alert_id": alert_id, "case_id": str(result.get("case_id") or "")})
+        except (httpx.HTTPError, ValueError) as exc:
+            err = f"{type(exc).__name__}: {str(exc)[:200]}"
+            with _db() as connection:
+                connection.execute(
+                    "UPDATE alerts SET forward_status='FAILED', forward_error=? WHERE alert_id=?",
+                    (err, alert_id),
+                )
+            failed.append({"alert_id": alert_id, "error": err})
+    return {"forwarded": forwarded, "failed": failed}
+
+
+async def _auto_forward_loop() -> None:
+    global _FORWARD_WAKE_EVENT
+    _FORWARD_WAKE_EVENT = asyncio.Event()
+    while True:
+        try:
+            if _auto_forward_enabled():
+                await _forward_pending_alerts(include_already_forwarded=False)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        _FORWARD_WAKE_EVENT.clear()
+        try:
+            await asyncio.wait_for(_FORWARD_WAKE_EVENT.wait(), timeout=AUTO_FORWARD_INTERVAL_SECONDS)
+        except asyncio.TimeoutError:
+            continue
+
+
+RULE_METADATA: dict[str, dict[str, str]] = {
+    EMAIL_RULE: {
+        "rule_id": "SOC-RULE-001",
+        "severity": "MEDIUM",
+        "datasource": "email",
+        "mitre_tactic": "Initial Access",
+        "mitre_technique": "T1566 - Phishing",
+        "author": "SOC BootCamp",
+    },
+    PROCESS_RULE: {
+        "rule_id": "SOC-RULE-002",
+        "severity": "HIGH",
+        "datasource": "sysmon",
+        "mitre_tactic": "Execution",
+        "mitre_technique": "T1059 / T1055",
+        "author": "SOC BootCamp",
+    },
+}
+
+
+def _render_rule_spl(rule_name: str, tuning: dict[str, Any]) -> str:
+    if rule_name == EMAIL_RULE:
+        common = ",".join(f'"{t}"' for t in sorted(COMMON_TLDS))
+        lines = [
+            'index=main sourcetype="email" (direction="inbound" OR external_sender="true")',
+            '| eval sender_tld=lower(mvindex(split(coalesce(sender, \'email.sender\', from), "."), -1))',
+            f"| where isnotnull(sender_tld) AND NOT sender_tld IN ({common})",
+        ]
+        req = tuning.get("required_any") or []
+        if req:
+            clauses = []
+            if "has_link" in req:
+                clauses.append('(has_link="true" OR url_count>0)')
+            if "has_attachment" in req:
+                clauses.append('(has_attachment="true" OR attachment_count>0)')
+            if "spf_dmarc_fail" in req:
+                clauses.append('match(lower(coalesce(auth_result, authentication_results, "")), "(spf|dmarc)=(fail|softfail)")')
+            if clauses:
+                lines.append("`comment(\"HITL-approved tuning\")`")
+                lines.append("| where " + " OR ".join(clauses))
+        lines.append("| table _time host sender recipient subject has_link has_attachment auth_result")
+        return "\n".join(lines)
+
+    if rule_name == PROCESS_RULE:
+        lines = [
+            'index=main (sourcetype="*sysmon*" OR EventCode=1 OR EventID=1)',
+            '| eval proc=lower(mvindex(split(replace(coalesce(\'process.name\', Image, NewProcessName, ""), "\\\\\\\\", "/"), "/"), -1))',
+            '| eval parent=lower(mvindex(split(replace(coalesce(\'process.parent.name\', ParentImage, ParentProcessName, ""), "\\\\\\\\", "/"), "/"), -1))',
+            '| eval cmd=lower(coalesce(\'process.command_line\', CommandLine, ""))',
+            "| where (",
+            '    (parent="winword.exe" AND proc IN ("powershell.exe","cmd.exe")) OR',
+            '    (parent="excel.exe" AND proc IN ("powershell.exe","cmd.exe")) OR',
+            '    (parent="outlook.exe" AND proc IN ("powershell.exe","cmd.exe")) OR',
+            '    (parent IN ("wscript.exe","cscript.exe") AND proc="powershell.exe") OR',
+            '    (parent="powershell.exe" AND proc="rundll32.exe") OR',
+            '    (proc="svchost.exe" AND parent!="services.exe")',
+            "  )",
+        ]
+        exclusions = tuning.get("exclusions") or []
+        if exclusions:
+            lines.append("`comment(\"HITL-approved exclusions\")`")
+            for ex in exclusions:
+                p = str(ex.get("process_name", "")).lower().replace('"', '\\"')
+                c = str(ex.get("command_line_contains", "")).lower().replace('"', '\\"')
+                lines.append(f'| where NOT (proc="{p}" AND like(cmd, "%{c}%"))')
+        lines.append("| table _time host parent proc cmd")
+        return "\n".join(lines)
+
+    return f'index=main rule_name="{rule_name}"'
+
+
+def _render_rule_sigma(rule_name: str, description: str, meta: dict[str, str], tuning: dict[str, Any]) -> str:
+    rid = meta["rule_id"]
+    level = meta["severity"].lower()
+    if rule_name == EMAIL_RULE:
+        req = tuning.get("required_any") or []
+        lines = [
+            f"title: {rule_name}",
+            f"id: {rid}",
+            "status: test",
+            f"description: {description}",
+            f"author: {meta['author']}",
+            "logsource:",
+            "    category: email",
+            "detection:",
+            "    selection_inbound:",
+            "        direction:",
+            "            - inbound",
+            "            - external",
+            "    filter_common_tld:",
+            "        sender|endswith:",
+            "            - '.com'",
+            "            - '.net'",
+            "            - '.org'",
+            "            - '.edu'",
+            "            - '.gov'",
+            "            - '.io'",
+            "            - '.co'",
+        ]
+        if req:
+            lines.append("    selection_tuned_signals:  # HITL-approved tuning")
+            if "has_link" in req:
+                lines.append("        - has_link: true")
+            if "has_attachment" in req:
+                lines.append("        - has_attachment: true")
+            if "spf_dmarc_fail" in req:
+                lines.extend([
+                    "        - auth_result|contains:",
+                    "            - 'spf=fail'",
+                    "            - 'spf=softfail'",
+                    "            - 'dmarc=fail'",
+                ])
+            lines.append("    condition: selection_inbound and not filter_common_tld and selection_tuned_signals")
+        else:
+            lines.append("    condition: selection_inbound and not filter_common_tld")
+        lines.extend([
+            "falsepositives:",
+            "    - Marketing newsletters or bulk spam from niche TLDs",
+            f"level: {level}",
+            "tags:",
+            "    - attack.initial_access",
+            "    - attack.t1566",
+        ])
+        return "\n".join(lines)
+
+    if rule_name == PROCESS_RULE:
+        exclusions = tuning.get("exclusions") or []
+        lines = [
+            f"title: {rule_name}",
+            f"id: {rid}",
+            "status: test",
+            f"description: {description}",
+            f"author: {meta['author']}",
+            "logsource:",
+            "    category: process_creation",
+            "    product: windows",
+            "detection:",
+            "    selection_office_shell:",
+            "        ParentImage|endswith:",
+            "            - '\\\\winword.exe'",
+            "            - '\\\\excel.exe'",
+            "            - '\\\\outlook.exe'",
+            "        Image|endswith:",
+            "            - '\\\\powershell.exe'",
+            "            - '\\\\cmd.exe'",
+            "    selection_script_shell:",
+            "        ParentImage|endswith:",
+            "            - '\\\\wscript.exe'",
+            "            - '\\\\cscript.exe'",
+            "        Image|endswith: '\\\\powershell.exe'",
+            "    selection_psh_rundll:",
+            "        ParentImage|endswith: '\\\\powershell.exe'",
+            "        Image|endswith: '\\\\rundll32.exe'",
+            "    selection_svchost:",
+            "        Image|endswith: '\\\\svchost.exe'",
+            "    filter_services:",
+            "        ParentImage|endswith: '\\\\services.exe'",
+        ]
+        cond = "(selection_office_shell or selection_script_shell or selection_psh_rundll or (selection_svchost and not filter_services))"
+        if exclusions:
+            filter_names = []
+            for idx, ex in enumerate(exclusions, start=1):
+                fname = f"filter_tuned_{idx}"
+                filter_names.append(fname)
+                p = str(ex.get("process_name", "")).lower()
+                c = str(ex.get("command_line_contains", ""))
+                lines.extend([
+                    f"    {fname}:  # HITL-approved exclusion",
+                    f"        Image|endswith: '\\\\{p}'",
+                    f"        CommandLine|contains: '{c}'",
+                ])
+            cond += " and not (" + " or ".join(filter_names) + ")"
+        lines.extend([
+            f"    condition: {cond}",
+            "falsepositives:",
+            "    - Legitimate administrative scripts or Office add-ins",
+            f"level: {level}",
+            "tags:",
+            "    - attack.execution",
+            "    - attack.t1059",
+            "    - attack.defense_evasion",
+            "    - attack.t1055",
+        ])
+        return "\n".join(lines)
+
+    return f"title: {rule_name}\nid: {rid}\ndescription: {description}\nlevel: {level}"
+
+
+RULE_AUDIT_ACTIONS = (
+    "rule_tuned",
+    "rule_tuning_unsupported",
+    "rule_tuning_rejected",
+    "rule_toggled",
+    "rule_tuning_reset",
+)
+
+
+def _is_tuning_active(tuning: dict[str, Any]) -> bool:
+    return bool(tuning.get("required_any") or tuning.get("exclusions"))
+
+
 def _rule_rows(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = connection.execute("SELECT * FROM rules ORDER BY rule_name").fetchall()
-    return [
-        {
-            "name": row["rule_name"],
-            "description": row["description"],
-            "enabled": bool(row["enabled"]),
-            "tuning": json.loads(row["tuning_json"]),
-            "proposed_condition": row["proposed_condition"],
-            "updated_at": row["updated_at"],
-        }
-        for row in rows
-    ]
+    audit_rows = connection.execute(
+        """SELECT target, actor, timestamp, details_json
+           FROM audit_log WHERE action='rule_tuned' ORDER BY id DESC LIMIT 200"""
+    ).fetchall()
+    latest_tuned: dict[str, dict[str, Any]] = {}
+    for a in audit_rows:
+        target = a["target"]
+        if target not in latest_tuned:
+            try:
+                det = json.loads(a["details_json"])
+            except json.JSONDecodeError:
+                det = {}
+            latest_tuned[target] = {
+                "actor": a["actor"],
+                "timestamp": a["timestamp"],
+                "case_id": det.get("case_id", ""),
+            }
+    result: list[dict[str, Any]] = []
+    for idx, row in enumerate(rows, start=1):
+        tuning = json.loads(row["tuning_json"])
+        is_tuned = _is_tuning_active(tuning)
+        meta = latest_tuned.get(row["rule_name"], {}) if is_tuned else {}
+        rmeta = RULE_METADATA.get(
+            row["rule_name"],
+            {
+                "rule_id": f"SOC-RULE-{idx:03d}",
+                "severity": "MEDIUM",
+                "datasource": "generic",
+                "mitre_tactic": "Detection",
+                "mitre_technique": "Custom",
+                "author": "SOC BootCamp",
+            },
+        )
+        result.append(
+            {
+                "rule_id": rmeta["rule_id"],
+                "name": row["rule_name"],
+                "description": row["description"],
+                "severity": rmeta["severity"],
+                "datasource": rmeta["datasource"],
+                "mitre_tactic": rmeta["mitre_tactic"],
+                "mitre_technique": rmeta["mitre_technique"],
+                "author": rmeta["author"],
+                "enabled": bool(row["enabled"]),
+                "tuning": tuning,
+                "is_tuned": is_tuned,
+                "proposed_condition": row["proposed_condition"],
+                "updated_at": row["updated_at"],
+                "last_tuned_by": meta.get("actor", ""),
+                "last_case_id": meta.get("case_id", ""),
+                "last_tuned_at": meta.get("timestamp", ""),
+                "spl": _render_rule_spl(row["rule_name"], tuning),
+                "sigma_yaml": _render_rule_sigma(row["rule_name"], row["description"], rmeta, tuning),
+            }
+        )
+    return result
 
 
 @app.on_event("startup")
-def startup() -> None:
+async def startup() -> None:
+    global _FORWARD_TASK
     init_db()
+    if _auto_forward_enabled():
+        _FORWARD_TASK = asyncio.create_task(_auto_forward_loop())
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    global _FORWARD_TASK, _FORWARD_WAKE_EVENT
+    if _FORWARD_TASK is not None:
+        _FORWARD_TASK.cancel()
+        try:
+            await _FORWARD_TASK
+        except asyncio.CancelledError:
+            pass
+        _FORWARD_TASK = None
+    _FORWARD_WAKE_EVENT = None
 
 
 @app.get("/health")
@@ -488,118 +958,653 @@ def health():
         "service": "splunk-light",
         "events": count,
         "hec_token_configured": bool(os.getenv("SPLUNK_HEC_TOKEN")),
+        "auto_forward_alerts": _auto_forward_enabled(),
     }
 
 
 @app.get("/", response_class=HTMLResponse)
 def browser_console():
-    return """<!doctype html>
+    return r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0a111c"><title>Splunk-Light | SOC Telemetry</title><style>
-:root{color-scheme:dark;--bg:#0a111c;--surface:#101a28;--surface-2:#142131;--soft:#0d1724;--line:#263648;--line-2:#35495f;--text:#edf4fb;--muted:#94a6b8;--faint:#6f8296;--cyan:#5eead4;--blue:#8ab4ff;--green:#61d6a5;--amber:#f4c66b;--red:#ff7f87;--radius:13px}
-*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:82px}body{margin:0;min-width:320px;background:radial-gradient(ellipse at 82% -15%,#173047 0,transparent 35%),var(--bg);color:var(--text);font:14px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}button,input,select{font:inherit}a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}
-.topbar{height:66px;position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:15px;padding:0 clamp(16px,4vw,54px);border-bottom:1px solid var(--line);background:#0a111ce8;backdrop-filter:blur(16px)}.brand{display:flex;align-items:center;gap:11px}.brand-mark{width:35px;height:35px;display:grid;place-items:center;border:1px solid #3c726d;border-radius:10px;background:#12312f;color:var(--cyan);font-size:11px;font-weight:900}.brand-title{font-weight:780}.brand-sub{display:block;color:var(--muted);font-size:10px}.top-actions{display:flex;align-items:center;gap:8px}.state{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.04em}.dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}.state.ok .dot{background:var(--green);box-shadow:0 0 9px #61d6a577}.state.error .dot{background:var(--red)}
-main{width:min(1480px,100%);margin:0 auto;padding:28px clamp(16px,4vw,54px) 48px}.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin:8px 0 22px}.eyebrow{color:var(--cyan);font-size:10px;font-weight:850;letter-spacing:.15em;text-transform:uppercase}h1{margin:5px 0;font-size:clamp(25px,3vw,34px);line-height:1.15;letter-spacing:-.035em}.heading p{margin:0;color:var(--muted);font-size:12px}.heading-actions{display:flex;align-items:center;gap:8px}.button,button{padding:9px 13px;border:1px solid var(--line-2);border-radius:8px;background:#1b2b3c;color:var(--text);font-size:12px;font-weight:750;cursor:pointer}.button-primary{border-color:transparent;background:var(--cyan);color:#06241f}.button:hover:not(:disabled){filter:brightness(1.1)}button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
-.overview{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.metric{padding:15px 17px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(145deg,#132233,#101a28 75%)}.metric-label{color:var(--muted);font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase}.metric-value{display:block;margin:6px 0;font-size:27px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}.metric-note{color:var(--faint);font-size:10px}.metric.open .metric-value{color:var(--amber)}.metric.enabled .metric-value{color:var(--green)}.metric.event .metric-value{color:var(--blue)}
-.panel{margin-top:15px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(155deg,#121f2e,#101a28 70%);overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line)}.panel-head h2{margin:0;font-size:14px}.panel-head p{margin:3px 0 0;color:var(--muted);font-size:11px}.panel-body{padding:16px 18px}.token-input,.filter-control{min-width:0;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--text);font-size:12px}.token-input{width:min(250px,40vw)}.filter-form{display:grid;grid-template-columns:repeat(5,minmax(100px,1fr)) auto;gap:8px;align-items:end}.filter-form label{display:block;color:var(--muted);font-size:10px}.filter-control{display:block;width:100%;margin-top:4px}.hint{margin-top:9px;color:var(--faint);font-size:10px}.feedback{min-height:18px;color:var(--muted);font-size:11px}.feedback.error{color:var(--red)}.feedback.success{color:var(--green)}
-.table-wrap{overflow:auto}.data-table{width:100%;border-collapse:collapse;white-space:nowrap}.data-table th{padding:10px 12px;border-bottom:1px solid var(--line);color:var(--faint);font-size:9px;letter-spacing:.1em;text-align:left;text-transform:uppercase}.data-table td{padding:11px 12px;border-bottom:1px solid #203044;color:#cbd6e2;font-size:11px;vertical-align:top}.data-table tbody tr:hover{background:#ffffff06}.data-table tbody tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.host{color:var(--text);font-weight:700}.tag{display:inline-block;padding:3px 7px;border:1px solid var(--line-2);border-radius:999px;color:var(--muted);font-size:9px}.tag.open{border-color:#665730;background:#352d1d;color:#f3d48a}.tag.closed{border-color:#285849;background:#10251f;color:#8ce4ba}.tag.enabled{border-color:#285849;background:#10251f;color:#8ce4ba}.tag.disabled{background:#202b39;color:#9eacba}.event-details{min-width:260px;max-width:540px;white-space:normal}.event-details summary{color:var(--blue);cursor:pointer}.event-details pre,.rule-tuning{max-height:280px;overflow:auto;margin:8px 0 0;padding:10px;border:1px solid var(--line);border-radius:8px;background:#09121d;color:#c7d5e4;font:10px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;padding:15px}.rule-card{padding:14px;border:1px solid var(--line);border-radius:11px;background:var(--soft)}.rule-title{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.rule-title h3{margin:0;font-size:12px}.rule-card p{color:var(--muted);font-size:11px}.empty{padding:28px!important;color:var(--muted)!important;text-align:center}.footer{margin-top:26px;padding-top:14px;border-top:1px solid var(--line);color:var(--faint);font-size:10px}
-@media(max-width:1000px){.filter-form{grid-template-columns:repeat(3,minmax(0,1fr))}.overview{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.topbar{height:auto;min-height:62px;padding:10px 14px}.brand-sub{display:none}.top-actions{gap:5px}.heading{align-items:flex-start;flex-direction:column}.heading-actions{width:100%;justify-content:space-between}.panel-head{align-items:flex-start;flex-direction:column}.panel-body{padding:14px}.filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}.rule-grid{grid-template-columns:1fr;padding:12px}.overview{gap:8px}.metric{padding:12px}.metric-value{font-size:23px}.token-input{width:160px}.data-table td,.data-table th{padding:9px}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+<meta name="theme-color" content="#121212"><title>Splunk-Light | Search &amp; Detection Rules</title><style>
+:root{color-scheme:dark;--bg:#121212;--rail:#0a0a0a;--surface:#1b1b1b;--surface-2:#222;--soft:#161616;--line:#2c2c2c;--line-2:#3d3d3d;--text:#efefef;--muted:#969696;--faint:#6e6e6e;--red:#d71920;--cyan:#5c9ce6;--blue:#2c6de6;--green:#22c55e;--amber:#f59e0b;--radius:3px}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:96px}body{margin:0;min-width:320px;background:var(--bg);color:var(--text);font:13px/1.45 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-left:48px}button,input,select{font:inherit;color:inherit}a{color:#5c9ce6;text-decoration:none}a:hover{text-decoration:underline}
+.rail{position:fixed;left:0;top:0;bottom:0;width:48px;background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;z-index:20}.rail-logo{width:48px;height:48px;display:grid;place-items:center;border-bottom:1px solid var(--line);cursor:pointer}.brand-mark{width:22px;height:22px;border-radius:50%;background:var(--red);display:grid;place-items:center;position:relative}.brand-mark::after{content:"";width:10px;height:10px;border:2px solid #fff;border-left-color:transparent;border-bottom-color:transparent;border-radius:50%;transform:rotate(45deg)}
+.rail-btn{width:48px;height:42px;display:grid;place-items:center;background:transparent;border:0;border-left:2px solid transparent;color:var(--muted);cursor:pointer;padding:0}.rail-btn:hover{background:#1a1a1a;color:var(--text)}.rail-btn.active{color:var(--text);background:#242424;border-left-color:var(--red)}.rail-btn svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.topbar{height:48px;position:sticky;top:0;z-index:15;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--surface)}.brand{display:flex;align-items:center;gap:10px}.brand-title{font-weight:500;font-size:16px}.brand-sub{color:var(--muted);font-size:13px;padding-left:10px;border-left:1px solid var(--line-2)}.top-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tabbar{height:40px;position:sticky;top:48px;z-index:12;background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 18px;gap:12px}.tabs{display:flex;gap:4px;height:100%}.tab-btn{height:100%;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:0 14px;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:7px}.tab-btn:hover{color:var(--text)}.tab-btn.active{color:var(--text);border-bottom-color:var(--red)}
+.pill-ct{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#2a2a2a;color:var(--text-2)}.pill-ct.amber{background:#3a2b0d;color:#fcd34d;border:1px solid #634915}.pill-ct.blue{background:#162844;color:#93c5fd;border:1px solid #284c82}.pill-ct.zero{display:none}
+.state{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--line-2);border-radius:var(--radius);background:#161616;color:var(--muted);font-size:11px;font-weight:500}.dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}.state.ok{border-color:#265436;color:#86efac}.state.ok .dot{background:var(--green)}.state.error{border-color:#5c2326;color:#fca5a5}.state.error .dot{background:var(--red)}
+main{width:100%;max-width:1600px;margin:0 auto;padding:16px 20px 40px}.hidden{display:none!important}
+.button,button.ctrl-btn{height:30px;padding:0 12px;border:1px solid var(--line-2);border-radius:var(--radius);background:#1f1f1f;color:var(--text);font-size:12px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.button-primary{border-color:var(--blue);background:var(--blue);color:#fff}.button:hover:not(:disabled),button.ctrl-btn:hover:not(:disabled){background:#2c2c2c}.button-primary:hover:not(:disabled){background:#3b7cf0}button:disabled{opacity:.5;cursor:wait}.btn-sm{height:26px;padding:0 9px;font-size:11px}.btn-danger{border-color:#632428;color:#fca5a5}.btn-danger:hover:not(:disabled){background:#331618}
+.overview{display:flex;gap:24px;flex-wrap:wrap;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--line)}.metric{display:flex;align-items:baseline;gap:8px}.metric-label{color:var(--muted);font-size:12px}.metric-value{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}.metric.open .metric-value{color:var(--amber)}.metric.enabled .metric-value{color:var(--green)}.metric.event .metric-value{color:#5c9ce6}
+.panel{margin-bottom:14px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 16px;border-bottom:1px solid var(--line);background:#171717;flex-wrap:wrap}.panel-head h2{margin:0;font-size:13.5px;font-weight:600}.panel-head p{margin:2px 0 0;color:var(--muted);font-size:11.5px}.panel-body{padding:14px 16px}
+.token-input,.filter-control{min-width:0;height:30px;padding:0 9px;border:1px solid var(--line-2);border-radius:var(--radius);background:var(--soft);color:var(--text);font-size:12px;outline:none}.token-input:focus,.filter-control:focus{border-color:#5c9ce6}.token-input{width:175px;height:28px;font-size:11px}.filter-form{display:grid;grid-template-columns:repeat(5,minmax(100px,1fr)) auto;gap:8px;align-items:end}.filter-form label{display:block;color:var(--muted);font-size:11px}.filter-control{display:block;width:100%;margin-top:4px}.hint{margin-top:7px;color:var(--faint);font-size:11px}.feedback{min-height:16px;color:var(--muted);font-size:11.5px}.feedback.error{color:#fca5a5}.feedback.success{color:#86efac}
+.hist-wrap{padding:10px 16px 4px;border-bottom:1px solid var(--line);background:#141414}.hist-wrap svg{width:100%;height:96px;display:block}
+.table-wrap{overflow:auto}.data-table{width:100%;border-collapse:collapse;white-space:nowrap}.data-table th{padding:9px 14px;border-bottom:1px solid var(--line);background:#161616;color:var(--muted);font-size:11.5px;font-weight:500;text-align:left}.data-table td{padding:10px 14px;border-bottom:1px solid #242424;color:#d0d0d0;font-size:12.5px;vertical-align:top}.data-table tbody tr:hover{background:#262626}.data-table tbody tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}.host{color:var(--text);font-weight:500}
+.tag{display:inline-block;padding:2px 7px;border:1px solid var(--line-2);border-radius:2px;color:var(--muted);font-size:10.5px;font-weight:600;white-space:nowrap}.tag.open{border-color:#5c4616;background:#2e240e;color:#fcd34d}.tag.closed,.tag.enabled{border-color:#245436;background:#132b1c;color:#86efac}.tag.tuned{border-color:#284c82;background:#15253d;color:#93c5fd}.tag.disabled{background:#261618;border-color:#5c2326;color:#fca5a5}
+.event-details{min-width:240px;max-width:520px;white-space:normal}.event-details summary{color:#5c9ce6;cursor:pointer}.event-details pre,.rule-tuning{max-height:240px;overflow:auto;margin:6px 0 0;padding:10px;border:1px solid var(--line);border-radius:var(--radius);background:#0e0e0e;color:#d0d0d0;font:11px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.rule-list{display:flex;flex-direction:column;gap:12px;padding:14px}.rule-card{padding:15px 16px;border:1px solid var(--line);border-left:3px solid var(--line-2);border-radius:var(--radius);background:var(--soft)}.rule-card.is-tuned{border-left-color:var(--blue)}.rule-card.is-disabled{opacity:.65}
+.rule-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}.rule-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.rule-title-row h3{margin:0;font-size:14px;font-weight:600}.rule-actions{display:flex;gap:6px;align-items:center}
+.rule-meta{display:flex;gap:18px;flex-wrap:wrap;margin:8px 0 10px;color:var(--muted);font-size:11.5px}.logic-box{background:#121212;border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin-top:8px}.logic-row{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:4px 0;font-size:12px}.logic-lbl{color:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;min-width:110px}
+.chip{display:inline-block;padding:2px 8px;border:1px solid #284c82;background:#15253d;color:#bfdbfe;border-radius:2px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;margin:1px 4px 1px 0}.chip.excl{border-color:#5c4616;background:#2a200d;color:#fde68a}
+.sev{display:inline-block;padding:2px 7px;border-radius:2px;font-size:10px;font-weight:700;letter-spacing:.03em}.sev.HIGH{background:#331618;color:#ff8a8a;border:1px solid #632428}.sev.MEDIUM{background:#2e240e;color:#fcd34d;border:1px solid #5c4616}.sev.LOW{background:#132b1c;color:#86efac;border:1px solid #245436}
+.syntax-wrap{margin-top:10px;border:1px solid var(--line);border-radius:var(--radius);background:#0e0e0e;overflow:hidden}.syntax-bar{display:flex;align-items:center;justify-content:space-between;background:#161616;border-bottom:1px solid var(--line);padding:0 10px;height:32px}.syntax-tabs{display:flex;gap:2px;height:100%}.syntax-tab{height:100%;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:0 10px;font-size:11.5px;cursor:pointer}.syntax-tab:hover{color:var(--text)}.syntax-tab.active{color:var(--text);border-bottom-color:var(--red)}.syntax-code{margin:0;padding:12px 14px;font:11.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#d8e1ec;white-space:pre-wrap;word-break:break-word;max-height:340px;overflow:auto}
+.empty{padding:28px!important;color:var(--muted)!important;text-align:center}.footer{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);color:var(--faint);font-size:11px}.wrap-cell{white-space:normal;max-width:360px;word-break:break-word}
+.m-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}.m-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:13px 15px}.m-lbl{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.05em}.m-val{font-size:22px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}.m-sub{color:var(--faint);font-size:11px;margin-top:3px}.m-val.green{color:var(--green)}.m-val.amber{color:var(--amber)}.m-val.blue{color:#5c9ce6}.m-val.red{color:#ff8a8a}
+.bar-track{width:100%;height:14px;background:#141414;border:1px solid var(--line);border-radius:2px;display:flex;overflow:hidden}.bar-seg{height:100%;transition:width .25s}.bar-tp{background:#d71920}.bar-fp{background:#22c55e}.bar-open{background:#f59e0b}.bar-legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px;font-size:11.5px;color:var(--muted)}.bar-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.mini-bar{display:inline-flex;align-items:center;gap:6px;min-width:105px}.mini-track{flex:1;height:6px;background:#262626;border-radius:1px;overflow:hidden}.mini-fill{height:100%;background:#2c6de6}.mini-fill.fp{background:#22c55e}.m-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}@media(max-width:960px){.m-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.m-two{grid-template-columns:1fr}}
+@media(max-width:1000px){.filter-form{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:620px){body{padding-left:0}.rail{display:none}.filter-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body>
-<header class="topbar"><div class="brand"><div class="brand-mark" aria-hidden="true">SL</div><div><span class="brand-title">Splunk-Light</span><span class="brand-sub">SOC telemetry &amp; detection console</span></div></div>
-<div class="top-actions"><span id="connectionState" class="state"><i class="dot"></i><span>Connecting</span></span><a class="button" href="/docs">API reference</a></div></header>
-<main>
-<div class="heading"><div><div class="eyebrow">Security operations · SIEM compatibility layer</div><h1>Telemetry overview</h1><p>Search ingested events, review generated detections, and inspect active rule configuration.</p></div>
-<div class="heading-actions"><input class="token-input" id="token" type="password" autocomplete="off" placeholder="HEC/API token" aria-label="Splunk HEC API token"><button class="button-primary" id="refresh" type="button">↻ &nbsp;Refresh data</button></div></div>
-<section class="overview" aria-label="SIEM overview">
-<article class="metric event"><div class="metric-label">Events matching query</div><strong class="metric-value" id="eventCount">—</strong><div class="metric-note" id="eventWindow">Last 7 days</div></article>
-<article class="metric open"><div class="metric-label">Open alerts</div><strong class="metric-value" id="openAlertCount">—</strong><div class="metric-note">Needs investigation</div></article>
-<article class="metric"><div class="metric-label">Alert records</div><strong class="metric-value" id="alertCount">—</strong><div class="metric-note">Latest 100 stored alerts</div></article>
-<article class="metric enabled"><div class="metric-label">Active detections</div><strong class="metric-value" id="ruleCount">—</strong><div class="metric-note">Enabled rules</div></article>
-</section>
-<section class="panel"><div class="panel-head"><div><h2>Event search</h2><p>Filter historical telemetry by host, sender, or process context.</p></div><div id="updated" class="feedback" role="status" aria-live="polite">Waiting for first refresh…</div></div>
-<div class="panel-body"><form id="filters" class="filter-form">
-<label>Host<input class="filter-control" name="host" placeholder="e.g. win-3459"></label>
-<label>Sender<input class="filter-control" name="sender" placeholder="email address"></label>
-<label>Process<input class="filter-control" name="process_name" placeholder="svchost.exe"></label>
-<label>Parent process<input class="filter-control" name="parent_process" placeholder="services.exe"></label>
-<label>Time window<select class="filter-control" name="since_hours"><option value="24">24 hours</option><option value="168" selected>7 days</option><option value="720">30 days</option></select></label>
-<button class="button-primary" type="submit">Search events</button></form>
-<div class="hint">Search is read-only. Event payload details remain collapsed until opened.</div><div id="feedback" class="feedback" role="status" aria-live="polite"></div></div>
-<div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Host</th><th>Source / type</th><th>Sender / process</th><th>Event evidence</th></tr></thead><tbody id="events"><tr><td class="empty" colspan="5">Loading telemetry…</td></tr></tbody></table></div></section>
-<section class="panel"><div class="panel-head"><div><h2>Detection alerts</h2><p>Alerts created by deterministic rules at event-ingest time.</p></div></div>
-<div class="table-wrap"><table class="data-table"><thead><tr><th>Status</th><th>Rule</th><th>Host</th><th>Created</th><th>Alert ID</th></tr></thead><tbody id="alerts"><tr><td class="empty" colspan="5">Loading alerts…</td></tr></tbody></table></div></section>
-<section class="panel"><div class="panel-head"><div><h2>Detection rules</h2><p>Approved tuning is applied by the triage HITL workflow; proposals are not executed as SPL.</p></div><a href="/services/saved/searches">Saved search API</a></div><div id="rules" class="rule-grid"><div class="empty">Loading rules…</div></div></section>
-<footer class="footer">Splunk-Light is a lightweight REST/HEC compatibility service, not the official Splunk Web UI. Use <a href="/docs">OpenAPI docs</a> for ingestion, search, alert status, and approved rule write-back. Data refreshes automatically every 30 seconds.</footer>
-</main><script>
-const token=document.getElementById('token'),feedback=document.getElementById('feedback');
-let loading=false;
-function headers(){return token.value.trim()?{Authorization:'Splunk '+token.value.trim()}:{};}
-async function getJson(url){const response=await fetch(url,{headers:headers()});let data={};try{data=await response.json();}catch(_){}if(!response.ok)throw new Error(data.detail||`Request failed (HTTP ${response.status})`);return data;}
-function text(parent,tag,className,value){const node=document.createElement(tag);if(className)node.className=className;node.textContent=value??'—';parent.append(node);return node;}
-function formatTime(value){if(!value)return'—';const date=new Date(value);return Number.isNaN(date.getTime())?value:date.toLocaleString();}
-function emptyRow(body,message,columns){body.replaceChildren();const row=document.createElement('tr');const cell=text(row,'td','empty',message);cell.colSpan=columns;body.append(row);}
-function renderEvents(data){
- const body=document.getElementById('events');body.replaceChildren();
- if(!data.events?.length){emptyRow(body,'No events match these filters. Try broadening the time window or removing a filter.',5);return;}
- for(const event of data.events){
-  const row=document.createElement('tr');text(row,'td','',formatTime(event.time));text(row,'td','host',event.host||'—');
-  text(row,'td','',`${event.source||'—'} · ${event.sourcetype||'—'}`);
-  text(row,'td','',event.sender||[event.process_name,event.parent_process?`parent: ${event.parent_process}`:null].filter(Boolean).join(' · ')||'—');
-  const cell=document.createElement('td'),details=document.createElement('details');details.className='event-details';text(details,'summary','',`Inspect event #${event.event_id}`);
-  text(details,'pre','',JSON.stringify(event.event,null,2));cell.append(details);row.append(cell);body.append(row);
- }
-}
-function renderAlerts(items){
- const body=document.getElementById('alerts');body.replaceChildren();
- if(!items.length){emptyRow(body,'No alerts have been generated yet.',5);return;}
- for(const alert of items){
-  const row=document.createElement('tr'),statusCell=document.createElement('td');
-  text(statusCell,'span',`tag ${alert.status==='OPEN'?'open':'closed'}`,alert.status);row.append(statusCell);
-  text(row,'td','',alert.rule_name);text(row,'td','host',alert.host||'—');text(row,'td','',formatTime(alert.created_at));
-  const id=text(row,'td','mono',alert.alert_id);id.title=alert.alert_id;body.append(row);
- }
-}
-function renderRules(items){
- const root=document.getElementById('rules');root.replaceChildren();
- if(!items.length){text(root,'div','empty','No detection rules are configured.');return;}
- for(const rule of items){
-  const card=document.createElement('article');card.className='rule-card';const heading=document.createElement('div');heading.className='rule-title';
-  text(heading,'h3','',rule.name);text(heading,'span',`tag ${rule.enabled?'enabled':'disabled'}`,rule.enabled?'ENABLED':'DISABLED');card.append(heading);
-  text(card,'p','',rule.description||'Deterministic detection rule.');
-  const tuning=document.createElement('details');text(tuning,'summary','','View active tuning');text(tuning,'pre','rule-tuning',JSON.stringify({tuning:rule.tuning,proposed_condition:rule.proposed_condition,updated_at:rule.updated_at},null,2));card.append(tuning);root.append(card);
- }
-}
-async function loadDashboard(){
- if(loading)return;loading=true;document.getElementById('refresh').disabled=true;feedback.className='feedback';feedback.textContent='Loading SIEM data…';
- try{
-  const form=new FormData(document.getElementById('filters'));const params=new URLSearchParams();
-  for(const [key,value] of form.entries())if(value)params.set(key,value);
-  params.set('limit','100');
-  const [health,events,rules,alerts]=await Promise.all([
-   fetch('/health').then(async response=>{if(!response.ok)throw new Error('Health check failed');return response.json();}),
-   getJson('/api/events/search?'+params.toString()),getJson('/api/rules'),getJson('/api/alerts'),
-  ]);
-  const eventItems=events.events||[],ruleItems=rules.rules||[],alertItems=alerts.alerts||[];
-  document.getElementById('eventCount').textContent=events.total??eventItems.length;
-  document.getElementById('eventWindow').textContent=`Matching records · ${form.get('since_hours')}h window`;
-  document.getElementById('openAlertCount').textContent=alertItems.filter(alert=>alert.status==='OPEN').length;
-  document.getElementById('alertCount').textContent=alertItems.length;
-  document.getElementById('ruleCount').textContent=ruleItems.filter(rule=>rule.enabled).length;
-  renderEvents(events);renderAlerts(alertItems);renderRules(ruleItems);
-  const state=document.getElementById('connectionState');state.className='state ok';state.lastElementChild.textContent=`${health.events??'SIEM'} events available`;
-  document.getElementById('updated').textContent=`Updated ${new Date().toLocaleTimeString()}`;
-  feedback.textContent='';
- }catch(error){
-  feedback.textContent=`Could not load SIEM data: ${error.message}. Check the token and service health.`;feedback.className='feedback error';
-  const state=document.getElementById('connectionState');state.className='state error';state.lastElementChild.textContent='API disconnected';
- }finally{loading=false;document.getElementById('refresh').disabled=false;}
-}
-document.getElementById('refresh').addEventListener('click',loadDashboard);
-document.getElementById('filters').addEventListener('submit',event=>{event.preventDefault();loadDashboard();});
-token.addEventListener('change',loadDashboard);
-loadDashboard();setInterval(loadDashboard,30000);
-</script></body></html>"""
+<aside class="rail" aria-label="Splunk-Light navigation">
+  <div class="rail-logo" onclick="switchTab('search')" title="Splunk-Light"><div class="brand-mark"></div></div>
+  <button class="rail-btn active" data-rail="search" title="Search &amp; Upload" onclick="switchTab('search')"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
+  <button class="rail-btn" data-rail="alerts" title="Detection Alerts" onclick="switchTab('alerts')"><svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></button>
+  <button class="rail-btn" data-rail="rules" title="Detection Rules" onclick="switchTab('rules')"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></button>
+  <button class="rail-btn" data-rail="metrics" title="SOC Metrics" onclick="switchTab('metrics')"><svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></button>
+</aside>
 
+<header class="topbar">
+  <div class="brand"><span class="brand-title">Splunk-Light</span><span class="brand-sub" id="breadcrumb">Search &amp; Upload</span></div>
+  <div class="top-actions">
+    <span id="autoForwardState" class="state"><i class="dot"></i><span>Auto-forward…</span></span>
+    <span id="connectionState" class="state"><i class="dot"></i><span>Connecting</span></span>
+    <input class="token-input" id="token" type="password" autocomplete="off" placeholder="HEC/API token" aria-label="Splunk HEC API token">
+    <a class="button btn-sm" href="/docs">API docs</a>
+  </div>
+</header>
+
+<div class="tabbar">
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="search" onclick="switchTab('search')">Search &amp; Upload</button>
+    <button class="tab-btn" data-tab="alerts" onclick="switchTab('alerts')">Alerts <span id="openAlertBadge" class="pill-ct amber zero">0</span></button>
+    <button class="tab-btn" data-tab="rules" onclick="switchTab('rules')">Detection Rules <span id="tunedRuleBadge" class="pill-ct blue zero">0 tuned</span></button>
+    <button class="tab-btn" data-tab="metrics" onclick="switchTab('metrics')">Metrics</button>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <span id="updated" class="feedback" role="status" aria-live="polite">Loading…</span>
+    <button class="button btn-sm" id="refresh" type="button">Refresh</button>
+  </div>
+</div>
+
+<main>
+  <section class="overview" aria-label="SIEM overview">
+    <article class="metric event"><div class="metric-label">Events matching query</div><strong class="metric-value" id="eventCount">—</strong></article>
+    <article class="metric open"><div class="metric-label">Open alerts</div><strong class="metric-value" id="openAlertCount">—</strong></article>
+    <article class="metric"><div class="metric-label">Total alerts</div><strong class="metric-value" id="alertCount">—</strong></article>
+    <article class="metric enabled"><div class="metric-label">Enabled rules</div><strong class="metric-value" id="ruleCount">—</strong></article>
+    <article class="metric event"><div class="metric-label">Tuned rules</div><strong class="metric-value" id="tunedRuleCount">—</strong></article>
+  </section>
+  <div id="feedback" class="feedback" role="status" aria-live="polite" style="margin-bottom:8px;"></div>
+
+  <!-- TAB 1: SEARCH & UPLOAD -->
+  <div id="tab-search">
+    <section class="panel">
+      <div class="panel-head"><div><h2>Upload sample dataset</h2><p>Ingest JSON, JSON arrays, or NDJSON logs (HEC, OTRF/Mordor, or plain objects). Matching alerts auto-forward to Triage Console.</p></div></div>
+      <div class="panel-body">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <input class="filter-control" id="datasetFile" type="file" accept=".json,.ndjson,.jsonl,.log,.txt" style="max-width:380px;margin:0;padding-top:4px;">
+          <button class="button button-primary" id="uploadBtn" type="button">Upload &amp; ingest</button>
+        </div>
+        <div class="hint">Supports single JSON object, <code>[...]</code> array, <code>{"events":[...]}</code>, or NDJSON (up to 500 events / 5 MiB).</div>
+        <div id="uploadFeedback" class="feedback" role="status" aria-live="polite" style="margin-top:6px;"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><div><h2>Event search</h2><p id="eventWindow">Filter historical telemetry by host, sender, or process context.</p></div></div>
+      <div class="panel-body">
+        <form id="filters" class="filter-form">
+          <label>Host<input class="filter-control" name="host" placeholder="e.g. win-3459"></label>
+          <label>Sender<input class="filter-control" name="sender" placeholder="email address"></label>
+          <label>Process<input class="filter-control" name="process_name" placeholder="svchost.exe"></label>
+          <label>Parent process<input class="filter-control" name="parent_process" placeholder="services.exe"></label>
+          <label>Time window<select class="filter-control" name="since_hours"><option value="24">24 hours</option><option value="168" selected>7 days</option><option value="720">30 days</option></select></label>
+          <button class="button button-primary" type="submit">Search</button>
+        </form>
+      </div>
+      <div class="hist-wrap" aria-label="Event timeline"><svg id="eventHist" viewBox="0 0 800 96" preserveAspectRatio="none"></svg></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Host</th><th>Source / type</th><th>Sender / process</th><th>Event evidence</th></tr></thead><tbody id="events"><tr><td class="empty" colspan="5">Loading telemetry…</td></tr></tbody></table></div>
+    </section>
+  </div>
+
+  <!-- TAB 2: ALERTS -->
+  <div id="tab-alerts" class="hidden">
+    <section class="panel">
+      <div class="panel-head">
+        <div><h2>Detection alerts</h2><p>Alerts generated by deterministic rules at ingest time and forwarded into the triage queue.</p></div>
+        <select id="alertStatusFilter" class="filter-control" style="width:180px;margin:0;" onchange="renderAlerts(alertsCache)">
+          <option value="all">Status: All</option>
+          <option value="OPEN">Status: OPEN</option>
+          <option value="ESCALATED">Status: ESCALATED</option>
+          <option value="CLOSED_BENIGN_FP">Status: CLOSED_BENIGN_FP</option>
+        </select>
+      </div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Status</th><th>Forwarding / Case</th><th>Rule</th><th>Host</th><th>Created</th><th>Alert ID</th></tr></thead><tbody id="alerts"><tr><td class="empty" colspan="6">Loading alerts…</td></tr></tbody></table></div>
+    </section>
+  </div>
+
+  <!-- TAB 3: DETECTION RULES -->
+  <div id="tab-rules" class="hidden">
+    <section class="panel">
+      <div class="panel-head">
+        <div><h2>Detection rules inventory</h2><p>All rules currently loaded in Splunk-Light. Click any row to jump to its full description, SPL, and Sigma YAML syntax.</p></div>
+        <div style="display:flex;align-items:center;gap:8px;"><span id="totalRulesBadge" class="tag">0 total</span><a class="button btn-sm" href="/api/rules">JSON API</a></div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Rule ID</th><th>Rule Name</th><th>Severity</th><th>MITRE ATT&amp;CK</th><th>Source</th><th>Status</th><th>Tuning</th><th>Updated</th></tr></thead>
+          <tbody id="rulesTableBody"><tr><td class="empty" colspan="8">Loading rules…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div><h2>Rule definitions &amp; syntax (Splunk SPL / Sigma YAML)</h2><p>Syntax updates dynamically when HITL tuning is approved (<code>approved_all</code>) in the Triage Console.</p></div>
+      </div>
+      <div id="rules" class="rule-list"><div class="empty">Loading rules…</div></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <div><h2>Rule tuning &amp; approval history</h2><p>Audit trail of every rule change, HITL approval/rejection, toggle, and reset.</p></div>
+        <select id="auditFilter" class="filter-control" style="width:190px;margin:0;" onchange="loadAudit()">
+          <option value="rules" selected>Rule tuning events</option>
+          <option value="all">All audit events</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Time</th><th>Action</th><th>Rule / Target</th><th>Reviewer</th><th>Case ID</th><th>Condition / Notes</th><th>Diff</th></tr></thead>
+          <tbody id="auditBody"><tr><td class="empty" colspan="7">Loading audit history…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- TAB 4: SOC METRICS -->
+  <div id="tab-metrics" class="hidden">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap;">
+      <div><strong style="font-size:14px;">SOC Performance &amp; Detection Accuracy</strong> <span class="muted" style="font-size:12px;margin-left:6px;">Calculated from ingested events, alert lifecycle timestamps, and HITL dispositions.</span></div>
+      <select id="metricsWindow" class="filter-control" style="width:160px;margin:0;" onchange="loadMetrics()">
+        <option value="24">Last 24 hours</option>
+        <option value="168" selected>Last 7 days</option>
+        <option value="720">Last 30 days</option>
+        <option value="0">All time</option>
+      </select>
+    </div>
+
+    <div class="m-grid" id="metricsKpis">
+      <div class="m-card"><div class="m-lbl">MTTD (Mean Time to Detect)</div><div class="m-val blue" id="mMttd">—</div><div class="m-sub" id="mMttdMed">Median: —</div></div>
+      <div class="m-card"><div class="m-lbl">MTTF (Alert → Triage Queue)</div><div class="m-val blue" id="mMttf">—</div><div class="m-sub" id="mFwdRate">Auto-forward: —</div></div>
+      <div class="m-card"><div class="m-lbl">MTTR (Mean Time to Resolve)</div><div class="m-val green" id="mMttr">—</div><div class="m-sub" id="mMttrMed">Median: —</div></div>
+      <div class="m-card"><div class="m-lbl">Precision (TP Rate)</div><div class="m-val green" id="mPrec">—</div><div class="m-sub">Escalated / (Escalated + FP)</div></div>
+      <div class="m-card"><div class="m-lbl">False Positive Rate</div><div class="m-val amber" id="mFpr">—</div><div class="m-sub">Benign FP / (Escalated + FP)</div></div>
+      <div class="m-card"><div class="m-lbl">Alert / Event Ratio</div><div class="m-val" id="mRatio">—</div><div class="m-sub" id="mRatioSub">Noise volume indicator</div></div>
+      <div class="m-card"><div class="m-lbl">Escalated (TP) / Benign (FP)</div><div class="m-val" id="mDisp">—</div><div class="m-sub" id="mOpenSub">Open: —</div></div>
+      <div class="m-card"><div class="m-lbl">Rule Tuning Changes</div><div class="m-val blue" id="mTunings">—</div><div class="m-sub" id="mTunedSub">Tuned rules: —</div></div>
+    </div>
+
+    <section class="panel">
+      <div class="panel-head"><div><h2>Alert disposition breakdown</h2><p>Distribution of escalated true positives, closed benign false positives, and still-open alerts.</p></div><a class="button btn-sm" href="/api/metrics">JSON API</a></div>
+      <div class="panel-body">
+        <div class="bar-track" id="outcomeBar"><div class="bar-seg bar-tp" style="width:0%"></div><div class="bar-seg bar-fp" style="width:0%"></div><div class="bar-seg bar-open" style="width:0%"></div></div>
+        <div class="bar-legend" id="outcomeLegend">
+          <span><i style="background:#d71920"></i>Escalated (TP): <strong id="legTp">0</strong></span>
+          <span><i style="background:#22c55e"></i>Benign (FP): <strong id="legFp">0</strong></span>
+          <span><i style="background:#f59e0b"></i>Open: <strong id="legOpen">0</strong></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><div><h2>Per-rule detection accuracy &amp; SLA</h2><p>Track precision, false positive rate, MTTD, MTTR, and tuning iterations for every rule.</p></div></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Rule ID</th><th>Rule Name</th><th>State</th><th>Total</th><th>Open</th><th>Escalated (TP)</th><th>Benign (FP)</th><th>Precision</th><th>FP Rate</th><th>Avg MTTD</th><th>Avg MTTR</th><th>Tunings</th></tr></thead>
+          <tbody id="metricsRuleBody"><tr><td class="empty" colspan="12">Loading metrics…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="m-two">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Top alerting hosts</h2><p>Hosts generating the most alerts in this window.</p></div></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Host</th><th>Alerts</th></tr></thead><tbody id="topHostsBody"><tr><td class="empty" colspan="2">—</td></tr></tbody></table></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Top alerting senders</h2><p>Email senders generating the most alerts in this window.</p></div></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Sender</th><th>Alerts</th></tr></thead><tbody id="topSendersBody"><tr><td class="empty" colspan="2">—</td></tr></tbody></table></div>
+      </section>
+    </div>
+  </div>
+
+  <footer class="footer">Splunk-Light · Lightweight HEC/Search SIEM compatibility service · <a href="/docs">OpenAPI docs</a> · Auto-refreshes every 10 seconds.</footer>
+</main>
+
+<script>
+const token=document.getElementById('token'),feedback=document.getElementById('feedback');
+let loading=false,currentTab='search',alertsCache=[];
+const BASE_LOGIC={
+  'External Sender + Unusual TLD':'Inbound external sender whose domain uses an uncommon TLD (e.g. .xyz, .top, .online, .invalid).',
+  'Uncommon Parent-Child Process Relationship':'Sysmon/process creation matching suspicious parent-child pairs (e.g. winword→powershell, wscript→powershell) or svchost.exe not spawned by services.exe.'
+};
+
+function headers(){return token.value.trim()?{Authorization:'Splunk '+token.value.trim()}:{};}
+async function apiJson(url,opts={}){
+  const res=await fetch(url,{...opts,headers:{...headers(),...(opts.headers||{})}});
+  let data={};try{data=await res.json();}catch(_){}
+  if(!res.ok)throw new Error(data.detail||`HTTP ${res.status}`);
+  return data;
+}
+function text(parent,tag,className,value){const n=document.createElement(tag);if(className)n.className=className;n.textContent=value??'—';parent.append(n);return n;}
+function formatTime(v){if(!v)return'—';const d=new Date(v);return Number.isNaN(d.getTime())?v:d.toLocaleString();}
+function emptyRow(body,msg,cols){body.replaceChildren();const r=document.createElement('tr');const c=text(r,'td','empty',msg);c.colSpan=cols;body.append(r);}
+
+function switchTab(tab){
+  if(!['search','alerts','rules','metrics'].includes(tab))tab='search';
+  currentTab=tab;
+  for(const name of ['search','alerts','rules','metrics']){
+    document.getElementById('tab-'+name).classList.toggle('hidden',name!==tab);
+  }
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  document.querySelectorAll('.rail-btn').forEach(b=>b.classList.toggle('active',b.dataset.rail===tab));
+  const titles={search:'Search & Upload',alerts:'Detection Alerts',rules:'Detection Rules',metrics:'SOC Metrics'};
+  document.getElementById('breadcrumb').textContent=titles[tab];
+  if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
+  if(tab==='rules')loadAudit();
+  if(tab==='metrics')loadMetrics();
+}
+
+function renderHistogram(events){
+  const svg=document.getElementById('eventHist');if(!svg)return;
+  const buckets=20,counts=new Array(buckets).fill(0);
+  const times=(events||[]).map(e=>new Date(e.time).getTime()).filter(t=>!Number.isNaN(t));
+  if(times.length){
+    const min=Math.min(...times),max=Math.max(...times),span=Math.max(1000,max-min);
+    for(const t of times){const idx=Math.min(buckets-1,Math.floor(((t-min)/span)*buckets));counts[idx]++;}
+  }
+  const peak=Math.max(1,...counts),w=800/buckets;
+  let g='<line x1="0" y1="78" x2="800" y2="78" stroke="#2c2c2c" stroke-width="1"/><line x1="0" y1="42" x2="800" y2="42" stroke="#222" stroke-width="1"/>';
+  for(let i=0;i<buckets;i++){
+    const h=counts[i]?Math.max(4,(counts[i]/peak)*68):0;
+    g+=`<rect x="${(i*w+w*0.2).toFixed(1)}" y="${(78-h).toFixed(1)}" width="${(w*0.6).toFixed(1)}" height="${h.toFixed(1)}" fill="#4b82e5"/>`;
+  }
+  svg.innerHTML=g;
+}
+
+function renderEvents(data){
+  renderHistogram(data.events||[]);
+  const body=document.getElementById('events');body.replaceChildren();
+  if(!data.events?.length){emptyRow(body,'No events match these filters. Try broadening the time window or uploading a dataset above.',5);return;}
+  for(const ev of data.events){
+    const row=document.createElement('tr');
+    text(row,'td','',formatTime(ev.time));
+    text(row,'td','host',ev.host||'—');
+    text(row,'td','',`${ev.source||'—'} · ${ev.sourcetype||'—'}`);
+    text(row,'td','',ev.sender||[ev.process_name,ev.parent_process?`parent: ${ev.parent_process}`:null].filter(Boolean).join(' · ')||'—');
+    const cell=document.createElement('td'),det=document.createElement('details');det.className='event-details';
+    text(det,'summary','',`Inspect event #${ev.event_id}`);
+    text(det,'pre','',JSON.stringify(ev.event,null,2));
+    cell.append(det);row.append(cell);body.append(row);
+  }
+}
+
+function renderAlerts(items){
+  alertsCache=items||[];
+  const body=document.getElementById('alerts');body.replaceChildren();
+  const filter=document.getElementById('alertStatusFilter')?.value||'all';
+  const visible=filter==='all'?alertsCache:alertsCache.filter(a=>a.status===filter);
+  if(!visible.length){emptyRow(body,'No alerts match this filter.',6);return;}
+  for(const alert of visible){
+    const row=document.createElement('tr'),sc=document.createElement('td');
+    text(sc,'span',`tag ${alert.status==='OPEN'?'open':'closed'}`,alert.status);row.append(sc);
+    const fc=document.createElement('td');
+    const fs=alert.forward_status||'PENDING';
+    text(fc,'span',`tag ${fs==='FORWARDED'?'enabled':(fs==='FAILED'?'disabled':'open')}`,fs);
+    if(alert.triage_case_id){text(fc,'div','mono',alert.triage_case_id).style.marginTop='4px';}
+    if(alert.forward_error){const e=text(fc,'div','',alert.forward_error);e.style.color='#fca5a5';e.style.fontSize='10.5px';e.style.maxWidth='220px';e.style.whiteSpace='normal';}
+    if(alert.status==='OPEN'&&fs!=='FORWARDED'){
+      const btn=text(fc,'button','button btn-sm','Retry');btn.style.marginLeft='6px';
+      btn.addEventListener('click',()=>retryForward(alert.alert_id,btn));
+    }
+    row.append(fc);
+    const rc=document.createElement('td');
+    const rlink=text(rc,'a','',alert.rule_name);rlink.href='#rules';
+    rlink.addEventListener('click',e=>{e.preventDefault();switchTab('rules');});
+    row.append(rc);
+    text(row,'td','host',alert.host||'—');
+    text(row,'td','',formatTime(alert.created_at));
+    const id=text(row,'td','mono',alert.alert_id);id.title=alert.alert_id;
+    body.append(row);
+  }
+}
+
+function renderRules(items){
+  const tbody=document.getElementById('rulesTableBody');
+  const totalBadge=document.getElementById('totalRulesBadge');
+  if(totalBadge)totalBadge.textContent=`${items.length} total`;
+  if(tbody){
+    tbody.replaceChildren();
+    if(!items.length){emptyRow(tbody,'No detection rules configured.',8);}
+    for(const rule of items){
+      const tuned=Boolean(rule.is_tuned||(rule.tuning?.required_any?.length)||(rule.tuning?.exclusions?.length));
+      const tr=document.createElement('tr');tr.style.cursor='pointer';
+      const idCell=text(tr,'td','mono',rule.rule_id||'—');idCell.style.color='#5c9ce6';
+      text(tr,'td','host',rule.name);
+      const sevC=document.createElement('td');text(sevC,'span',`sev ${rule.severity||'MEDIUM'}`,rule.severity||'MEDIUM');tr.append(sevC);
+      text(tr,'td','',rule.mitre_technique||'—');
+      text(tr,'td','mono',(rule.datasource||'—').toUpperCase());
+      const stC=document.createElement('td');text(stC,'span',`tag ${rule.enabled?'enabled':'disabled'}`,rule.enabled?'ENABLED':'DISABLED');tr.append(stC);
+      const tuC=document.createElement('td');text(tuC,'span',`tag ${tuned?'tuned':''}`,tuned?'TUNED':'DEFAULT');tr.append(tuC);
+      text(tr,'td','',formatTime(rule.updated_at));
+      tr.addEventListener('click',()=>{
+        const target=document.getElementById('rule-card-'+(rule.rule_id||rule.name));
+        if(target)target.scrollIntoView({behavior:'smooth',block:'start'});
+      });
+      tbody.append(tr);
+    }
+  }
+
+  const root=document.getElementById('rules');root.replaceChildren();
+  if(!items.length){text(root,'div','empty','No detection rules configured.');return;}
+  for(const rule of items){
+    const tuned=Boolean(rule.is_tuned||(rule.tuning?.required_any?.length)||(rule.tuning?.exclusions?.length));
+    const card=document.createElement('article');
+    card.id='rule-card-'+(rule.rule_id||rule.name);
+    card.className=`rule-card ${tuned?'is-tuned':''} ${rule.enabled?'':'is-disabled'}`;
+
+    const head=document.createElement('div');head.className='rule-head';
+    const tr=document.createElement('div');tr.className='rule-title-row';
+    const rid=text(tr,'span','tag tuned mono',rule.rule_id||'RULE');rid.style.color='#93c5fd';
+    text(tr,'h3','',rule.name);
+    text(tr,'span',`sev ${rule.severity||'MEDIUM'}`,rule.severity||'MEDIUM');
+    text(tr,'span',`tag ${rule.enabled?'enabled':'disabled'}`,rule.enabled?'ENABLED':'DISABLED');
+    text(tr,'span',`tag ${tuned?'tuned':''}`,tuned?'TUNED':'DEFAULT');
+    head.append(tr);
+
+    const acts=document.createElement('div');acts.className='rule-actions';
+    const tBtn=text(acts,'button','button btn-sm',rule.enabled?'Disable':'Enable');
+    tBtn.addEventListener('click',()=>toggleRule(rule.name,tBtn));
+    const rBtn=text(acts,'button','button btn-sm btn-danger','Reset tuning');
+    rBtn.disabled=!tuned&&!rule.proposed_condition;
+    rBtn.addEventListener('click',()=>resetRuleTuning(rule.name,rBtn));
+    head.append(acts);
+    card.append(head);
+
+    const desc=text(card,'p','',rule.description||'');desc.style.margin='8px 0 0';desc.style.color='var(--text)';desc.style.fontSize='12.5px';
+
+    const meta=document.createElement('div');meta.className='rule-meta';
+    text(meta,'span','',`MITRE: ${rule.mitre_technique||'—'} (${rule.mitre_tactic||'—'})`);
+    text(meta,'span','',`Source: ${rule.datasource||'—'}`);
+    text(meta,'span','',`Author: ${rule.author||'—'}`);
+    text(meta,'span','',`Updated: ${formatTime(rule.updated_at)}`);
+    if(rule.last_tuned_by)text(meta,'span','',`Last approved by: ${rule.last_tuned_by}`);
+    if(rule.last_case_id){
+      const cs=text(meta,'span','mono',`Case: ${rule.last_case_id}`);cs.style.color='#5c9ce6';
+    }
+    card.append(meta);
+
+    const box=document.createElement('div');box.className='logic-box';
+    const req=rule.tuning?.required_any||[];
+    const excl=rule.tuning?.exclusions||[];
+    const tuneRow=document.createElement('div');tuneRow.className='logic-row';
+    text(tuneRow,'span','logic-lbl','Active tuning');
+    const vals=document.createElement('div');
+    if(req.length){
+      text(vals,'span','','AND requires any of: ').style.color='var(--muted)';
+      for(const f of req)text(vals,'span','chip',f);
+    }
+    if(excl.length){
+      text(vals,'span','','AND NOT matching: ').style.color='var(--muted)';
+      for(const ex of excl)text(vals,'span','chip excl',`${ex.process_name||'*'} contains "${ex.command_line_contains||''}"`);
+    }
+    if(!req.length&&!excl.length){
+      const none=text(vals,'span','','None (running default detection logic).');none.style.color='var(--faint)';
+    }
+    tuneRow.append(vals);box.append(tuneRow);
+
+    if(rule.proposed_condition){
+      const pRow=document.createElement('div');pRow.className='logic-row';
+      text(pRow,'span','logic-lbl','Approved note');
+      const pc=text(pRow,'span','mono',rule.proposed_condition);pc.style.color='#d8e6f8';
+      box.append(pRow);
+    }
+    card.append(box);
+
+    // Syntax viewer: Splunk SPL | Sigma YAML | Raw JSON
+    const sw=document.createElement('div');sw.className='syntax-wrap';
+    const sb=document.createElement('div');sb.className='syntax-bar';
+    const stabs=document.createElement('div');stabs.className='syntax-tabs';
+    const code=document.createElement('pre');code.className='syntax-code';
+    const formats={
+      spl:rule.spl||'',
+      sigma:rule.sigma_yaml||'',
+      json:JSON.stringify({rule_id:rule.rule_id,name:rule.name,enabled:rule.enabled,severity:rule.severity,tuning:rule.tuning,proposed_condition:rule.proposed_condition,updated_at:rule.updated_at},null,2)
+    };
+    let activeFmt='spl';
+    code.textContent=formats.spl;
+    const copyBtn=text(sb,'button','button btn-sm','Copy');
+    copyBtn.addEventListener('click',async()=>{
+      try{await navigator.clipboard.writeText(formats[activeFmt]);copyBtn.textContent='Copied';setTimeout(()=>copyBtn.textContent='Copy',1200);}
+      catch(_){copyBtn.textContent='Failed';setTimeout(()=>copyBtn.textContent='Copy',1200);}
+    });
+    for(const [key,label] of [['spl','Splunk SPL'],['sigma','Sigma (YAML)'],['json','Raw JSON']]){
+      const b=text(stabs,'button',`syntax-tab ${key==='spl'?'active':''}`,label);
+      b.addEventListener('click',()=>{
+        activeFmt=key;
+        code.textContent=formats[key];
+        stabs.querySelectorAll('.syntax-tab').forEach(x=>x.classList.toggle('active',x===b));
+      });
+    }
+    sb.prepend(stabs);
+    sw.append(sb,code);
+    card.append(sw);
+    root.append(card);
+  }
+}
+
+function actionTagClass(action){
+  if(action==='rule_tuned')return'tuned';
+  if(action==='rule_toggled'||action==='alert_status_updated')return'enabled';
+  if(action==='rule_tuning_rejected'||action==='rule_tuning_unsupported'||action==='rule_tuning_reset')return'open';
+  return'';
+}
+
+async function loadAudit(){
+  const body=document.getElementById('auditBody');
+  const cat=document.getElementById('auditFilter')?.value||'rules';
+  try{
+    const data=await apiJson(`/api/audit?limit=100${cat==='rules'?'&category=rules':''}`);
+    const rows=data.audit||[];
+    body.replaceChildren();
+    if(!rows.length){emptyRow(body,'No rule tuning audit events recorded yet. Approve a draft tuning in the Triage Console to see it here.',7);return;}
+    for(const a of rows){
+      const d=a.details||{};
+      const tr=document.createElement('tr');
+      text(tr,'td','',formatTime(a.timestamp));
+      const ac=document.createElement('td');text(ac,'span',`tag ${actionTagClass(a.action)}`,a.action);tr.append(ac);
+      text(tr,'td','host',a.target||'—');
+      text(tr,'td','',a.actor||'—');
+      const cc=text(tr,'td','mono',d.case_id||'—');if(d.case_id)cc.style.color='#5c9ce6';
+      const note=d.proposed_condition||d.analyst_notes||(d.enabled!==undefined?`enabled=${d.enabled}`:'—');
+      text(tr,'td','wrap-cell',note);
+      const dc=document.createElement('td');
+      if(d.previous_tuning!==undefined||d.tuning!==undefined){
+        const det=document.createElement('details');det.className='event-details';
+        text(det,'summary','','Before → After');
+        text(det,'pre','',JSON.stringify({before:d.previous_tuning??null,after:d.tuning??null},null,2));
+        dc.append(det);
+      }else{text(dc,'span','','—');}
+      tr.append(dc);
+      body.append(tr);
+    }
+  }catch(err){emptyRow(body,`Could not load audit log: ${err.message}`,7);}
+}
+
+async function toggleRule(name,btn){
+  btn.disabled=true;
+  try{
+    await apiJson(`/api/rules/${encodeURIComponent(name)}/toggle`,{method:'POST'});
+    await loadDashboard();
+    await loadAudit();
+  }catch(err){feedback.textContent=`Toggle failed: ${err.message}`;feedback.className='feedback error';}
+  finally{btn.disabled=false;}
+}
+
+async function resetRuleTuning(name,btn){
+  if(!confirm(`Reset tuning for "${name}" back to default?`))return;
+  btn.disabled=true;
+  try{
+    await apiJson(`/api/rules/${encodeURIComponent(name)}/reset-tuning`,{method:'POST'});
+    await loadDashboard();
+    await loadAudit();
+  }catch(err){feedback.textContent=`Reset failed: ${err.message}`;feedback.className='feedback error';btn.disabled=false;}
+}
+
+async function retryForward(alertId,btn){
+  btn.disabled=true;btn.textContent='Sending…';
+  try{
+    await apiJson('/api/forward-alert/'+encodeURIComponent(alertId),{method:'POST'});
+    await loadDashboard();
+  }catch(err){feedback.textContent=`Forward failed: ${err.message}`;feedback.className='feedback error';btn.disabled=false;btn.textContent='Retry';}
+}
+
+async function uploadDataset(){
+  const input=document.getElementById('datasetFile'),btn=document.getElementById('uploadBtn'),uf=document.getElementById('uploadFeedback');
+  const file=input.files&&input.files[0];
+  if(!file){uf.textContent='Choose a JSON or NDJSON file first.';uf.className='feedback error';return;}
+  btn.disabled=true;btn.textContent='Uploading…';uf.className='feedback';uf.textContent=`Reading ${file.name}…`;
+  try{
+    const body=await file.text();
+    const data=await apiJson('/api/events/upload',{method:'POST',headers:{'Content-Type':'application/json'},body});
+    uf.className='feedback success';
+    uf.textContent=`Ingested ${data.events_ingested} event(s), created ${data.alerts_created} alert(s).`+(data.alerts_created&&data.auto_forward_enabled?' Auto-forwarding to triage agent…':'');
+    input.value='';
+    await loadDashboard();
+    if(data.alerts_created)setTimeout(loadDashboard,1500);
+  }catch(err){uf.className='feedback error';uf.textContent=`Upload failed: ${err.message}`;}
+  finally{btn.disabled=false;btn.textContent='Upload & ingest';}
+}
+
+function fmtDur(sec){
+  if(sec==null)return'—';
+  if(sec<1)return`${Math.round(sec*1000)} ms`;
+  if(sec<60)return`${sec.toFixed(1)} s`;
+  if(sec<3600)return`${(sec/60).toFixed(1)} m`;
+  return`${(sec/3600).toFixed(2)} h`;
+}
+function fmtPct(v){return v==null?'—':`${v}%`;}
+function makeMiniBar(pct,cls=''){
+  const wrap=document.createElement('div');wrap.className='mini-bar';
+  const track=document.createElement('div');track.className='mini-track';
+  const fill=document.createElement('div');fill.className=`mini-fill ${cls}`;fill.style.width=`${pct??0}%`;
+  track.append(fill);wrap.append(track);text(wrap,'span','mono',fmtPct(pct));
+  return wrap;
+}
+async function loadMetrics(){
+  const win=document.getElementById('metricsWindow')?.value??'168';
+  try{
+    const d=await apiJson(`/api/metrics?since_hours=${encodeURIComponent(win)}`);
+    const s=d.summary||{};
+    document.getElementById('mMttd').textContent=fmtDur(s.mttd_seconds);
+    document.getElementById('mMttdMed').textContent=`Median: ${fmtDur(s.mttd_median_seconds)}`;
+    document.getElementById('mMttf').textContent=fmtDur(s.mttf_seconds);
+    document.getElementById('mFwdRate').textContent=`Auto-forward: ${fmtPct(s.auto_forward_rate_pct)} (${s.forwarded_alerts??0}/${s.total_alerts??0})`;
+    document.getElementById('mMttr').textContent=fmtDur(s.mttr_seconds);
+    document.getElementById('mMttrMed').textContent=`Median: ${fmtDur(s.mttr_median_seconds)}`;
+    document.getElementById('mPrec').textContent=fmtPct(s.precision_pct);
+    document.getElementById('mFpr').textContent=fmtPct(s.fp_rate_pct);
+    document.getElementById('mRatio').textContent=fmtPct(s.alert_to_event_ratio_pct);
+    document.getElementById('mRatioSub').textContent=`${s.total_alerts??0} alerts / ${s.total_events??0} events`;
+    document.getElementById('mDisp').textContent=`${s.escalated_tp??0} / ${s.benign_fp??0}`;
+    document.getElementById('mOpenSub').textContent=`Open: ${s.open_alerts??0} · Closed: ${s.closed_alerts??0}`;
+    document.getElementById('mTunings').textContent=s.rule_tuning_changes??0;
+    document.getElementById('mTunedSub').textContent=`Tuned rules: ${s.tuned_rules??0}/${s.total_rules??0}`;
+
+    const tot=Math.max(1,(s.escalated_tp||0)+(s.benign_fp||0)+(s.open_alerts||0));
+    const bar=document.getElementById('outcomeBar');
+    bar.children[0].style.width=`${((s.escalated_tp||0)/tot)*100}%`;
+    bar.children[1].style.width=`${((s.benign_fp||0)/tot)*100}%`;
+    bar.children[2].style.width=`${((s.open_alerts||0)/tot)*100}%`;
+    document.getElementById('legTp').textContent=s.escalated_tp??0;
+    document.getElementById('legFp').textContent=s.benign_fp??0;
+    document.getElementById('legOpen').textContent=s.open_alerts??0;
+
+    const rb=document.getElementById('metricsRuleBody');rb.replaceChildren();
+    for(const r of (d.by_rule||[])){
+      const tr=document.createElement('tr');
+      const idc=text(tr,'td','mono',r.rule_id);idc.style.color='#5c9ce6';
+      text(tr,'td','host',r.rule_name);
+      const stc=document.createElement('td');
+      text(stc,'span',`tag ${r.is_tuned?'tuned':''}`,r.is_tuned?'TUNED':'DEFAULT');tr.append(stc);
+      text(tr,'td','mono',r.total_alerts);
+      text(tr,'td','mono',r.open);
+      text(tr,'td','mono',r.escalated_tp);
+      text(tr,'td','mono',r.benign_fp);
+      const pc=document.createElement('td');pc.append(makeMiniBar(r.precision_pct));tr.append(pc);
+      const fc=document.createElement('td');fc.append(makeMiniBar(r.fp_rate_pct,'fp'));tr.append(fc);
+      text(tr,'td','mono',fmtDur(r.avg_mttd_s));
+      text(tr,'td','mono',fmtDur(r.avg_mttr_s));
+      text(tr,'td','mono',r.tuning_changes);
+      rb.append(tr);
+    }
+    if(!(d.by_rule||[]).length)emptyRow(rb,'No rules available.',12);
+
+    const hb=document.getElementById('topHostsBody');hb.replaceChildren();
+    for(const h of (d.top_hosts||[])){const tr=document.createElement('tr');text(tr,'td','mono',h.host);text(tr,'td','mono',h.count);hb.append(tr);}
+    if(!(d.top_hosts||[]).length)emptyRow(hb,'No alerting hosts in window.',2);
+
+    const sb=document.getElementById('topSendersBody');sb.replaceChildren();
+    for(const x of (d.top_senders||[])){const tr=document.createElement('tr');text(tr,'td','mono',x.sender);text(tr,'td','mono',x.count);sb.append(tr);}
+    if(!(d.top_senders||[]).length)emptyRow(sb,'No alerting senders in window.',2);
+  }catch(err){feedback.textContent=`Could not load metrics: ${err.message}`;feedback.className='feedback error';}
+}
+
+async function loadDashboard(){
+  if(loading)return;loading=true;document.getElementById('refresh').disabled=true;
+  try{
+    const form=new FormData(document.getElementById('filters'));const params=new URLSearchParams();
+    for(const [k,v] of form.entries())if(v)params.set(k,v);
+    params.set('limit','100');
+    const [health,events,rules,alerts]=await Promise.all([
+      apiJson('/health'),apiJson('/api/events/search?'+params.toString()),apiJson('/api/rules'),apiJson('/api/alerts')
+    ]);
+    const evItems=events.events||[],rItems=rules.rules||[],aItems=alerts.alerts||[];
+    const openCt=aItems.filter(a=>a.status==='OPEN').length;
+    const tunedCt=rItems.filter(r=>r.is_tuned||(r.tuning?.required_any?.length)||(r.tuning?.exclusions?.length)).length;
+    document.getElementById('eventCount').textContent=events.total??evItems.length;
+    document.getElementById('eventWindow').textContent=`Matching records · ${form.get('since_hours')}h window`;
+    document.getElementById('openAlertCount').textContent=openCt;
+    document.getElementById('alertCount').textContent=aItems.length;
+    document.getElementById('ruleCount').textContent=rItems.filter(r=>r.enabled).length;
+    document.getElementById('tunedRuleCount').textContent=tunedCt;
+
+    const ob=document.getElementById('openAlertBadge');ob.textContent=openCt;ob.classList.toggle('zero',openCt===0);
+    const tb=document.getElementById('tunedRuleBadge');tb.textContent=`${tunedCt} tuned`;tb.classList.toggle('zero',tunedCt===0);
+
+    renderEvents(events);renderAlerts(aItems);renderRules(rItems);
+    const st=document.getElementById('connectionState');st.className='state ok';st.lastElementChild.textContent=`${health.events??0} events`;
+    const af=document.getElementById('autoForwardState');af.className=`state ${health.auto_forward_alerts?'ok':''}`;af.lastElementChild.textContent=health.auto_forward_alerts?'Auto-forward ON':'Auto-forward OFF';
+    document.getElementById('updated').textContent=`Updated ${new Date().toLocaleTimeString()}`;
+    feedback.textContent='';
+    if(currentTab==='rules')loadAudit();
+    if(currentTab==='metrics')loadMetrics();
+  }catch(err){
+    feedback.textContent=`Could not load SIEM data: ${err.message}`;feedback.className='feedback error';
+    const st=document.getElementById('connectionState');st.className='state error';st.lastElementChild.textContent='Disconnected';
+  }finally{loading=false;document.getElementById('refresh').disabled=false;}
+}
+
+document.getElementById('refresh').addEventListener('click',loadDashboard);
+document.getElementById('uploadBtn').addEventListener('click',uploadDataset);
+document.getElementById('filters').addEventListener('submit',e=>{e.preventDefault();loadDashboard();});
+token.addEventListener('change',loadDashboard);
+const initialHash=(location.hash||'').replace('#','');
+if(['search','alerts','rules','metrics'].includes(initialHash))switchTab(initialHash);
+loadDashboard();setInterval(loadDashboard,10000);
+</script></body></html>"""
 
 @app.post("/services/collector/event", dependencies=[Depends(require_token)])
 async def hec_event(request: Request):
@@ -612,12 +1617,43 @@ async def hec_event(request: Request):
         raise HTTPException(status_code=422, detail="HEC payload must be an object containing event")
     with _db() as connection:
         stored = _ingest(connection, payload)
+    if stored["alerts"]:
+        _notify_forwarder()
     return {
         "text": "Success",
         "code": 0,
         "events_ingested": 1,
         "event_id": stored["event_id"],
         "alerts": stored["alerts"],
+    }
+
+
+@app.post("/api/events/upload", dependencies=[Depends(require_token)])
+async def upload_dataset(request: Request):
+    raw = await _read_limited_body(request, max_bytes=MAX_UPLOAD_BODY_BYTES)
+    payloads = _parse_upload_payload(raw)
+    all_alerts: list[dict[str, Any]] = []
+    event_ids: list[int] = []
+    with _db() as connection:
+        for payload in payloads:
+            stored = _ingest(connection, payload)
+            event_ids.append(stored["event_id"])
+            all_alerts.extend(stored["alerts"])
+        _record_audit(
+            connection,
+            "dataset_uploaded",
+            "events",
+            "splunk-ui",
+            {"events_ingested": len(event_ids), "alerts_created": len(all_alerts)},
+        )
+    if all_alerts:
+        _notify_forwarder()
+    return {
+        "text": "Success",
+        "events_ingested": len(event_ids),
+        "alerts_created": len(all_alerts),
+        "alerts": all_alerts,
+        "auto_forward_enabled": _auto_forward_enabled(),
     }
 
 
@@ -636,6 +1672,8 @@ async def hec_raw(request: Request):
     }
     with _db() as connection:
         stored = _ingest(connection, payload)
+    if stored["alerts"]:
+        _notify_forwarder()
     return {
         "text": "Success",
         "code": 0,
@@ -648,7 +1686,8 @@ async def hec_raw(request: Request):
 @app.get("/api/rules", dependencies=[Depends(require_token)])
 def list_rules():
     with _db() as connection:
-        return {"rules": _rule_rows(connection)}
+        rules = _rule_rows(connection)
+        return {"total": len(rules), "rules": rules}
 
 
 @app.get("/services/saved/searches", dependencies=[Depends(require_token)])
@@ -716,6 +1755,251 @@ def search_events(
     return {"total": total, "events": events, "active_rules": rules}
 
 
+@app.get("/api/events/prevalence", dependencies=[Depends(require_token)])
+def event_prevalence(
+    process_name: str = Query(..., min_length=1, max_length=255),
+    parent_process: str | None = Query(default=None, max_length=255),
+    host: str | None = Query(default=None, max_length=255),
+    since_hours: int = Query(default=720, ge=1, le=8760),
+):
+    cutoff = _iso(_utcnow() - timedelta(hours=since_hours))
+    proc = _basename(process_name)
+    clauses = ["event_time >= ?", "lower(process_name) = ?"]
+    params: list[Any] = [cutoff, proc]
+    if parent_process:
+        clauses.append("lower(parent_process) = ?")
+        params.append(_basename(parent_process))
+    where = " AND ".join(clauses)
+    with _db() as connection:
+        total = connection.execute(f"SELECT COUNT(*) FROM events WHERE {where}", params).fetchone()[0]
+        host_rows = connection.execute(
+            f"SELECT host, COUNT(*) AS cnt FROM events WHERE {where} AND host != '' GROUP BY host ORDER BY cnt DESC LIMIT 20",
+            params,
+        ).fetchall()
+        this_host = 0
+        if host:
+            this_host = connection.execute(
+                f"SELECT COUNT(*) FROM events WHERE {where} AND host = ?",
+                [*params, host],
+            ).fetchone()[0]
+    distinct_hosts = len(host_rows)
+    rarity = "RARE_FIRST_SEEN" if total <= 1 else ("UNCOMMON" if total <= 3 and distinct_hosts <= 2 else "COMMON")
+    return {
+        "process_name": proc,
+        "parent_process": _basename(parent_process) if parent_process else "",
+        "since_hours": since_hours,
+        "total_matches": total,
+        "distinct_hosts": distinct_hosts,
+        "this_host_matches": this_host,
+        "rarity": rarity,
+        "hosts": [{"host": r["host"], "count": r["cnt"]} for r in host_rows],
+    }
+
+
+def _parse_iso_dt(value: str | None) -> datetime | None:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _avg(values: list[float]) -> float | None:
+    return round(sum(values) / len(values), 2) if values else None
+
+
+def _median(values: list[float]) -> float | None:
+    if not values:
+        return None
+    s = sorted(values)
+    mid = len(s) // 2
+    return round((s[mid - 1] + s[mid]) / 2.0, 2) if len(s) % 2 == 0 else round(s[mid], 2)
+
+
+@app.get("/api/metrics", dependencies=[Depends(require_token)])
+def get_metrics(since_hours: int = Query(default=168, ge=0, le=8760)):
+    cutoff = _iso(_utcnow() - timedelta(hours=since_hours)) if since_hours > 0 else ""
+    with _db() as connection:
+        if cutoff:
+            total_events = connection.execute(
+                "SELECT COUNT(*) FROM events WHERE event_time >= ?", (cutoff,)
+            ).fetchone()[0]
+            alert_rows = connection.execute(
+                """SELECT a.*, e.event_time, e.host, e.sender
+                   FROM alerts a JOIN events e ON e.id = a.event_id
+                   WHERE a.created_at >= ?""",
+                (cutoff,),
+            ).fetchall()
+            tuning_rows = connection.execute(
+                "SELECT target, COUNT(*) AS cnt FROM audit_log WHERE action='rule_tuned' AND timestamp >= ? GROUP BY target",
+                (cutoff,),
+            ).fetchall()
+        else:
+            total_events = connection.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+            alert_rows = connection.execute(
+                """SELECT a.*, e.event_time, e.host, e.sender
+                   FROM alerts a JOIN events e ON e.id = a.event_id"""
+            ).fetchall()
+            tuning_rows = connection.execute(
+                "SELECT target, COUNT(*) AS cnt FROM audit_log WHERE action='rule_tuned' GROUP BY target"
+            ).fetchall()
+        rules = _rule_rows(connection)
+
+    tuning_counts = {r["target"]: r["cnt"] for r in tuning_rows}
+    mttd_vals: list[float] = []
+    mttf_vals: list[float] = []
+    mttr_vals: list[float] = []
+    open_ct = escalated_ct = fp_ct = closed_other_ct = forwarded_ct = failed_fwd_ct = 0
+    host_counts: dict[str, int] = {}
+    sender_counts: dict[str, int] = {}
+    rule_buckets: dict[str, dict[str, Any]] = {}
+    for r in rules:
+        rule_buckets[r["name"]] = {
+            "rule_id": r["rule_id"],
+            "rule_name": r["name"],
+            "severity": r["severity"],
+            "enabled": r["enabled"],
+            "is_tuned": r["is_tuned"],
+            "total_alerts": 0,
+            "open": 0,
+            "escalated_tp": 0,
+            "benign_fp": 0,
+            "closed_other": 0,
+            "mttd": [],
+            "mttr": [],
+            "tuning_changes": tuning_counts.get(r["name"], 0),
+        }
+
+    for row in alert_rows:
+        st = row["status"]
+        rname = row["rule_name"]
+        bucket = rule_buckets.setdefault(
+            rname,
+            {
+                "rule_id": "CUSTOM",
+                "rule_name": rname,
+                "severity": "MEDIUM",
+                "enabled": True,
+                "is_tuned": False,
+                "total_alerts": 0,
+                "open": 0,
+                "escalated_tp": 0,
+                "benign_fp": 0,
+                "closed_other": 0,
+                "mttd": [],
+                "mttr": [],
+                "tuning_changes": tuning_counts.get(rname, 0),
+            },
+        )
+        bucket["total_alerts"] += 1
+        if st == "OPEN":
+            open_ct += 1
+            bucket["open"] += 1
+        elif st == "ESCALATED":
+            escalated_ct += 1
+            bucket["escalated_tp"] += 1
+        elif st == "CLOSED_BENIGN_FP":
+            fp_ct += 1
+            bucket["benign_fp"] += 1
+        else:
+            closed_other_ct += 1
+            bucket["closed_other"] += 1
+
+        if row["forward_status"] == "FORWARDED":
+            forwarded_ct += 1
+        elif row["forward_status"] == "FAILED":
+            failed_fwd_ct += 1
+
+        ev_dt = _parse_iso_dt(row["event_time"])
+        cr_dt = _parse_iso_dt(row["created_at"])
+        fw_dt = _parse_iso_dt(row["forwarded_at"])
+        cl_dt = _parse_iso_dt(row["closed_at"])
+        if ev_dt and cr_dt:
+            diff = max(0.0, (cr_dt - ev_dt).total_seconds())
+            mttd_vals.append(diff)
+            bucket["mttd"].append(diff)
+        if cr_dt and fw_dt:
+            mttf_vals.append(max(0.0, (fw_dt - cr_dt).total_seconds()))
+        if cr_dt and cl_dt and st != "OPEN":
+            diff = max(0.0, (cl_dt - cr_dt).total_seconds())
+            mttr_vals.append(diff)
+            bucket["mttr"].append(diff)
+
+        if row["host"]:
+            host_counts[row["host"]] = host_counts.get(row["host"], 0) + 1
+        if row["sender"]:
+            sender_counts[row["sender"]] = sender_counts.get(row["sender"], 0) + 1
+
+    total_alerts = len(alert_rows)
+    resolved_labeled = escalated_ct + fp_ct
+    precision_pct = round((escalated_ct / resolved_labeled) * 100.0, 1) if resolved_labeled else None
+    fp_rate_pct = round((fp_ct / resolved_labeled) * 100.0, 1) if resolved_labeled else None
+    alert_ratio_pct = round((total_alerts / total_events) * 100.0, 2) if total_events else None
+    fwd_rate_pct = round((forwarded_ct / total_alerts) * 100.0, 1) if total_alerts else None
+
+    by_rule = []
+    for b in rule_buckets.values():
+        lab = b["escalated_tp"] + b["benign_fp"]
+        by_rule.append(
+            {
+                "rule_id": b["rule_id"],
+                "rule_name": b["rule_name"],
+                "severity": b["severity"],
+                "enabled": b["enabled"],
+                "is_tuned": b["is_tuned"],
+                "total_alerts": b["total_alerts"],
+                "open": b["open"],
+                "escalated_tp": b["escalated_tp"],
+                "benign_fp": b["benign_fp"],
+                "precision_pct": round((b["escalated_tp"] / lab) * 100.0, 1) if lab else None,
+                "fp_rate_pct": round((b["benign_fp"] / lab) * 100.0, 1) if lab else None,
+                "avg_mttd_s": _avg(b["mttd"]),
+                "avg_mttr_s": _avg(b["mttr"]),
+                "tuning_changes": b["tuning_changes"],
+            }
+        )
+    by_rule.sort(key=lambda x: x["rule_id"])
+
+    return {
+        "since_hours": since_hours,
+        "summary": {
+            "total_events": total_events,
+            "total_alerts": total_alerts,
+            "open_alerts": open_ct,
+            "closed_alerts": total_alerts - open_ct,
+            "escalated_tp": escalated_ct,
+            "benign_fp": fp_ct,
+            "closed_other": closed_other_ct,
+            "forwarded_alerts": forwarded_ct,
+            "failed_forwards": failed_fwd_ct,
+            "auto_forward_rate_pct": fwd_rate_pct,
+            "alert_to_event_ratio_pct": alert_ratio_pct,
+            "precision_pct": precision_pct,
+            "fp_rate_pct": fp_rate_pct,
+            "mttd_seconds": _avg(mttd_vals),
+            "mttd_median_seconds": _median(mttd_vals),
+            "mttf_seconds": _avg(mttf_vals),
+            "mttr_seconds": _avg(mttr_vals),
+            "mttr_median_seconds": _median(mttr_vals),
+            "total_rules": len(rules),
+            "enabled_rules": sum(1 for r in rules if r["enabled"]),
+            "tuned_rules": sum(1 for r in rules if r["is_tuned"]),
+            "rule_tuning_changes": sum(tuning_counts.values()),
+        },
+        "by_rule": by_rule,
+        "top_hosts": [
+            {"host": h, "count": c}
+            for h, c in sorted(host_counts.items(), key=lambda kv: kv[1], reverse=True)[:10]
+        ],
+        "top_senders": [
+            {"sender": s, "count": c}
+            for s, c in sorted(sender_counts.items(), key=lambda kv: kv[1], reverse=True)[:10]
+        ],
+    }
+
+
 @app.get("/api/alerts", dependencies=[Depends(require_token)])
 def list_alerts(status: str | None = None):
     with _db() as connection:
@@ -741,6 +2025,10 @@ def list_alerts(status: str | None = None):
                 "details": json.loads(row["details_json"]),
                 "created_at": row["created_at"],
                 "closed_at": row["closed_at"],
+                "forward_status": row["forward_status"],
+                "triage_case_id": row["triage_case_id"],
+                "forwarded_at": row["forwarded_at"],
+                "forward_error": row["forward_error"],
             }
             for row in rows
         ]
@@ -792,6 +2080,7 @@ def tune_rule(rule_name: str, payload: TuneRequest):
             "case_id": payload.case_id,
             "proposed_condition": payload.proposed_condition,
             "effective_change": changed,
+            "previous_tuning": current,
             "tuning": updated,
             "analyst_notes": payload.analyst_notes,
         }
@@ -803,6 +2092,51 @@ def tune_rule(rule_name: str, payload: TuneRequest):
             "tuning": updated,
             "updated_at": _iso() if changed else row["updated_at"],
         }
+
+
+@app.post("/api/rules/{rule_name}/toggle", dependencies=[Depends(require_token)])
+def toggle_rule(rule_name: str):
+    with _db() as connection:
+        row = connection.execute("SELECT * FROM rules WHERE rule_name=?", (rule_name,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Rule not found")
+        new_enabled = 0 if row["enabled"] else 1
+        now = _iso()
+        connection.execute(
+            "UPDATE rules SET enabled=?, updated_at=? WHERE rule_name=?",
+            (new_enabled, now, rule_name),
+        )
+        _record_audit(
+            connection,
+            "rule_toggled",
+            rule_name,
+            "splunk-ui",
+            {"enabled": bool(new_enabled)},
+        )
+    return {"status": "UPDATED", "rule": rule_name, "enabled": bool(new_enabled), "updated_at": now}
+
+
+@app.post("/api/rules/{rule_name}/reset-tuning", dependencies=[Depends(require_token)])
+def reset_rule_tuning(rule_name: str):
+    empty_tuning = {"required_any": [], "exclusions": []}
+    with _db() as connection:
+        row = connection.execute("SELECT * FROM rules WHERE rule_name=?", (rule_name,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Rule not found")
+        previous = json.loads(row["tuning_json"])
+        now = _iso()
+        connection.execute(
+            "UPDATE rules SET tuning_json=?, proposed_condition='', updated_at=? WHERE rule_name=?",
+            (json.dumps(empty_tuning), now, rule_name),
+        )
+        _record_audit(
+            connection,
+            "rule_tuning_reset",
+            rule_name,
+            "splunk-ui",
+            {"previous_tuning": previous, "tuning": empty_tuning},
+        )
+    return {"status": "RESET", "rule": rule_name, "tuning": empty_tuning, "updated_at": now}
 
 
 @app.post("/api/alerts/{alert_id}/close", dependencies=[Depends(require_token)])
@@ -843,11 +2177,21 @@ def close_alert(alert_id: str, payload: CloseAlertRequest):
 
 
 @app.get("/api/audit", dependencies=[Depends(require_token)])
-def list_audit(limit: int = Query(default=50, ge=1, le=MAX_SEARCH_LIMIT)):
+def list_audit(
+    limit: int = Query(default=50, ge=1, le=MAX_SEARCH_LIMIT),
+    category: str | None = Query(default=None),
+):
     with _db() as connection:
-        rows = connection.execute(
-            "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
-        ).fetchall()
+        if category == "rules":
+            placeholders = ",".join("?" for _ in RULE_AUDIT_ACTIONS)
+            rows = connection.execute(
+                f"SELECT * FROM audit_log WHERE action IN ({placeholders}) ORDER BY id DESC LIMIT ?",
+                (*RULE_AUDIT_ACTIONS, limit),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
     return {
         "audit": [
             {
@@ -867,13 +2211,13 @@ def _normalize_alert(alert_id: str, rule_name: str, event: dict[str, Any], times
     datasource = "email" if rule_name == EMAIL_RULE else "sysmon"
     details = dict(event) if isinstance(event, dict) else {"content": str(event)}
     details["alert_id"] = alert_id
-    details.setdefault("host.name", _text(_first(event, "host.name", "host"), 255))
+    details.setdefault("host.name", _text(_first(event, "host.name", "host", "Computer", "Hostname"), 255))
     details.setdefault("sender", _text(_first(event, "sender", "email.sender", "from"), 320))
     details.setdefault("recipient", _text(_first(event, "recipient", "email.recipient", "to"), 320))
     details.setdefault("subject", _text(_first(event, "subject", "email.subject"), 500))
-    details.setdefault("process.name", _text(_first(event, "process.name", "process_name"), 255))
-    details.setdefault("process.parent.name", _text(_first(event, "process.parent.name", "parent_process"), 255))
-    details.setdefault("process.command_line", _text(_first(event, "process.command_line", "command_line"), 2000))
+    details.setdefault("process.name", _basename(_first(event, "process.name", "process_name", "Image", "NewProcessName")))
+    details.setdefault("process.parent.name", _basename(_first(event, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName")))
+    details.setdefault("process.command_line", _text(_first(event, "process.command_line", "command_line", "CommandLine"), 2000))
     return {
         "datasource": datasource,
         "timestamp": timestamp,
@@ -892,29 +2236,32 @@ async def forward_alert(alert_id: str):
         ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Alert not found")
-    alert_payload = _normalize_alert(
-        alert_id,
-        row["rule_name"],
-        json.loads(row["event_json"]),
-        row["event_time"],
-    )
     try:
-        async with httpx.AsyncClient(
-            timeout=TRIAGE_FORWARD_TIMEOUT_SECONDS,
-            follow_redirects=False,
-            trust_env=False,
-        ) as client:
-            response = await client.post(TRIAGE_AGENT_URL, json=alert_payload)
-            response.raise_for_status()
-            result = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail=f"Triage forward failed: {type(exc).__name__}") from exc
-    with _db() as connection:
-        _record_audit(
-            connection,
-            "alert_forwarded",
+        result = await _forward_alert_to_triage(
             alert_id,
-            "splunk-light",
-            {"triage_case_id": result.get("case_id"), "status_code": response.status_code},
+            row["rule_name"],
+            row["event_json"],
+            row["event_time"],
+            async_mode=False,
+            actor="splunk-light",
         )
+    except (httpx.HTTPError, ValueError) as exc:
+        err = f"{type(exc).__name__}: {str(exc)[:200]}"
+        with _db() as connection:
+            connection.execute(
+                "UPDATE alerts SET forward_status='FAILED', forward_error=? WHERE alert_id=?",
+                (err, alert_id),
+            )
+        raise HTTPException(status_code=502, detail=f"Triage forward failed: {type(exc).__name__}") from exc
     return {"status": "forwarded", "alert_id": alert_id, "triage": result}
+
+
+@app.post("/api/forward-open-alerts", dependencies=[Depends(require_token)])
+async def forward_open_alerts(include_forwarded: bool = True):
+    summary = await _forward_pending_alerts(include_already_forwarded=include_forwarded)
+    return {
+        "status": "ok",
+        "forwarded_count": len(summary["forwarded"]),
+        "failed_count": len(summary["failed"]),
+        **summary,
+    }

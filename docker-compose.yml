@@ -30,6 +30,7 @@ services:
     ports:
       - "127.0.0.1:8010:8010"
       - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8020:8020"
       - "127.0.0.1:8089:8089"
       - "127.0.0.1:18000:18000"
       - "127.0.0.1:18089:18089"
@@ -80,6 +81,8 @@ services:
       INTERNAL_EMAIL_DOMAINS: ${INTERNAL_EMAIL_DOMAINS:-example.com}
       TRIAGE_AGENT_URL: http://triage-agent:8000/triage
       TRIAGE_FORWARD_TIMEOUT_SECONDS: ${TRIAGE_FORWARD_TIMEOUT_SECONDS:-480}
+      AUTO_FORWARD_ALERTS: ${AUTO_FORWARD_ALERTS:-true}
+      AUTO_FORWARD_INTERVAL_SECONDS: ${AUTO_FORWARD_INTERVAL_SECONDS:-5}
     expose:
       - "8089"
     volumes:
@@ -104,19 +107,58 @@ services:
       timeout: 3s
       retries: 5
 
-  triage-agent:
+  tool-gateway:
     build:
-      context: ./triage-agent-workflow
+      context: ./triage-agent-workflow/tool-gateway
       dockerfile: Dockerfile
     environment:
       SPLUNK_BASE_URL: ${SPLUNK_BASE_URL:-http://splunk:8089}
       SPLUNK_HEC_TOKEN: ${SPLUNK_HEC_TOKEN:-}
       PHISHTOOL_URL: ${PHISHTOOL_URL:-http://phishtool:8010}
       PHISHTOOL_API_KEY: ${PHISHTOOL_API_KEY:-}
+      TOOL_GATEWAY_READ_TOKEN: ${TOOL_GATEWAY_READ_TOKEN:-}
+      TOOL_GATEWAY_WRITE_TOKEN: ${TOOL_GATEWAY_WRITE_TOKEN:-}
+      MAX_TOOL_CALLS_PER_CASE: ${MAX_TOOL_CALLS_PER_CASE:-20}
+      PHISHTOOL_POLL_TIMEOUT_SECONDS: ${PHISHTOOL_POLL_TIMEOUT_SECONDS:-180}
+    expose:
+      - "8020"
+    depends_on:
+      splunk-light:
+        condition: service_healthy
+      phishtool:
+        condition: service_healthy
+    networks:
+      - internal_net
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8020/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  triage-agent:
+    build:
+      context: ./triage-agent-workflow
+      dockerfile: Dockerfile
+    environment:
+      TOOL_GATEWAY_URL: ${TOOL_GATEWAY_URL:-http://tool-gateway:8020}
+      TOOL_GATEWAY_READ_TOKEN: ${TOOL_GATEWAY_READ_TOKEN:-}
+      TOOL_GATEWAY_WRITE_TOKEN: ${TOOL_GATEWAY_WRITE_TOKEN:-}
       PHISHTOOL_POLL_TIMEOUT_SECONDS: ${PHISHTOOL_POLL_TIMEOUT_SECONDS:-180}
       TRIAGE_REVIEW_TOKEN: ${TRIAGE_REVIEW_TOKEN:-}
       TRIAGE_CONFIG_TOKEN: ${TRIAGE_CONFIG_TOKEN:-}
       OPENROUTER_CONFIG_PATH: /app/data/openrouter.json
+      TRIAGE_WORKERS: ${TRIAGE_WORKERS:-2}
+      TRIAGE_AUTO_SYNC_SIEM: ${TRIAGE_AUTO_SYNC_SIEM:-true}
+      TRIAGE_FREE_MODELS_ONLY: ${TRIAGE_FREE_MODELS_ONLY:-true}
+      TRIAGE_AUTO_FALLBACK_FREE: ${TRIAGE_AUTO_FALLBACK_FREE:-true}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
@@ -128,9 +170,7 @@ services:
     expose:
       - "8000"
     depends_on:
-      splunk-light:
-        condition: service_healthy
-      phishtool:
+      tool-gateway:
         condition: service_healthy
     networks:
       - internal_net

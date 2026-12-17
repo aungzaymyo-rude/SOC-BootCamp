@@ -4,6 +4,7 @@ import asyncio
 
 FORWARD_TARGETS = {
     8000: ("triage-agent", 8000),
+    8020: ("tool-gateway", 8020),
     8089: ("splunk", 8089),
     18000: ("splunk-enterprise", 8000),
     18089: ("splunk-enterprise", 8089),

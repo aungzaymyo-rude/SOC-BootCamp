@@ -1,7 +1,8 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -113,6 +114,131 @@ class SplunkLightTests(unittest.TestCase):
             )
         self.assertEqual(missing.status_code, 401)
         self.assertEqual(accepted.status_code, 200)
+
+
+    def test_upload_dataset_accepts_array_and_ndjson(self):
+        array_payload = [
+            {
+                "datasource": "email",
+                "direction": "inbound",
+                "sender": "promo@weird.xyz",
+                "subject": "Hello",
+                "has_link": False,
+            },
+            {
+                "datasource": "sysmon",
+                "EventCode": 1,
+                "host": {"name": "win-99"},
+                "process": {"name": "notepad.exe", "parent": {"name": "explorer.exe"}},
+            },
+        ]
+        res = self.client.post("/api/events/upload", json=array_payload)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["events_ingested"], 2)
+        self.assertEqual(res.json()["alerts_created"], 1)
+
+        ndjson = "\n".join([
+            json.dumps({"host": "mail-2", "sourcetype": "email", "event": {"datasource": "email", "sender": "x@bad.top", "direction": "inbound"}}),
+            json.dumps({"host": "mail-2", "sourcetype": "email", "event": {"datasource": "email", "sender": "ok@example.com", "direction": "inbound"}}),
+        ])
+        res2 = self.client.post("/api/events/upload", content=ndjson, headers={"Content-Type": "application/x-ndjson"})
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(res2.json()["events_ingested"], 2)
+        self.assertEqual(res2.json()["alerts_created"], 1)
+
+    def test_forward_open_alerts_marks_forwarded(self):
+        class FakeResp:
+            status_code = 202
+            def raise_for_status(self): pass
+            def json(self): return {"case_id": "CASE-FWD-1", "pipeline_status": "QUEUED"}
+
+        with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=FakeResp()) as mock_post:
+            res = self.client.post("/api/forward-open-alerts")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["forwarded_count"], 2)
+        self.assertTrue(all(call.args[0].endswith("/triage/enqueue") for call in mock_post.call_args_list))
+        alerts = self.client.get("/api/alerts").json()["alerts"]
+        self.assertTrue(all(a["forward_status"] == "FORWARDED" and a["triage_case_id"] == "CASE-FWD-1" for a in alerts))
+
+    def test_upload_otrf_sysmon_eventid_schema_triggers_detection(self):
+        otrf_event = {
+            "EventID": 1,
+            "Channel": "Microsoft-Windows-Sysmon/Operational",
+            "SourceName": "Microsoft-Windows-Sysmon",
+            "Hostname": "WORKSTATION5.theshire.local",
+            "EventTime": "2026-12-17T08:00:00Z",
+            "Image": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            "ParentImage": r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE",
+            "CommandLine": "powershell.exe -NoP -W Hidden -Enc SQBFAFgA",
+        }
+        res = self.client.post("/api/events/upload", json=[otrf_event])
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["events_ingested"], 1)
+        self.assertEqual(res.json()["alerts_created"], 1)
+        self.assertEqual(res.json()["alerts"][0]["rule_name"], splunk_app.PROCESS_RULE)
+
+    def test_rules_metadata_toggle_reset_and_audit_filter(self):
+        # Tune email rule
+        tune = self.client.post(
+            f"/api/rules/{splunk_app.EMAIL_RULE}/tune",
+            json={
+                "decision": "approved_all",
+                "case_id": "CASE-RULE-99",
+                "reviewer": "Tier 2",
+                "proposed_condition": "Require has_link OR spf_dmarc_fail",
+            },
+        )
+        self.assertEqual(tune.status_code, 200)
+        rules = {r["name"]: r for r in self.client.get("/api/rules").json()["rules"]}
+        email_rule = rules[splunk_app.EMAIL_RULE]
+        self.assertEqual(email_rule["rule_id"], "SOC-RULE-001")
+        self.assertEqual(email_rule["severity"], "MEDIUM")
+        self.assertIn("T1566", email_rule["mitre_technique"])
+        self.assertIn("HITL-approved tuning", email_rule["spl"])
+        self.assertIn("selection_tuned_signals", email_rule["sigma_yaml"])
+        self.assertTrue(email_rule["is_tuned"])
+        self.assertEqual(email_rule["last_tuned_by"], "Tier 2")
+        self.assertEqual(email_rule["last_case_id"], "CASE-RULE-99")
+
+        # Audit filter=rules includes previous_tuning
+        audit = self.client.get("/api/audit?category=rules").json()["audit"]
+        self.assertTrue(any(a["action"] == "rule_tuned" and "previous_tuning" in a["details"] for a in audit))
+
+        # Toggle disabled then re-enabled
+        t1 = self.client.post(f"/api/rules/{splunk_app.EMAIL_RULE}/toggle")
+        self.assertFalse(t1.json()["enabled"])
+        t2 = self.client.post(f"/api/rules/{splunk_app.EMAIL_RULE}/toggle")
+        self.assertTrue(t2.json()["enabled"])
+
+        # Reset tuning
+        reset = self.client.post(f"/api/rules/{splunk_app.EMAIL_RULE}/reset-tuning")
+        self.assertEqual(reset.json()["status"], "RESET")
+        after = {r["name"]: r for r in self.client.get("/api/rules").json()["rules"]}[splunk_app.EMAIL_RULE]
+        self.assertFalse(after["is_tuned"])
+        self.assertEqual(after["proposed_condition"], "")
+
+    def test_metrics_and_prevalence_endpoints(self):
+        # Close 1 alert as ESCALATED and 1 as CLOSED_BENIGN_FP
+        alerts = self.client.get("/api/alerts").json()["alerts"]
+        self.client.post(f"/api/alerts/{alerts[0]['alert_id']}/close", json={"decision": "approved_all", "status": "ESCALATED"})
+        self.client.post(f"/api/alerts/{alerts[1]['alert_id']}/close", json={"decision": "approved_all", "status": "CLOSED_BENIGN_FP"})
+
+        m = self.client.get("/api/metrics?since_hours=168")
+        self.assertEqual(m.status_code, 200)
+        summary = m.json()["summary"]
+        self.assertEqual(summary["total_alerts"], 2)
+        self.assertEqual(summary["escalated_tp"], 1)
+        self.assertEqual(summary["benign_fp"], 1)
+        self.assertEqual(summary["precision_pct"], 50.0)
+        self.assertEqual(summary["fp_rate_pct"], 50.0)
+        self.assertIsNotNone(summary["mttd_seconds"])
+        self.assertIsNotNone(summary["mttr_seconds"])
+        self.assertEqual(len(m.json()["by_rule"]), 2)
+
+        prev = self.client.get("/api/events/prevalence", params={"process_name": "svchost.exe", "parent_process": "winword.exe", "host": "win-3459"})
+        self.assertEqual(prev.status_code, 200)
+        self.assertEqual(prev.json()["total_matches"], 1)
+        self.assertEqual(prev.json()["rarity"], "RARE_FIRST_SEEN")
 
 
 if __name__ == "__main__":

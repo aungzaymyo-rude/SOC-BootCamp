@@ -33,16 +33,21 @@ class HumanReviewTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("SOC Alert Triage", response.text)
         self.assertIn('id="caseSearch"', response.text)
+        self.assertIn('id="queuedCases"', response.text)
+        self.assertIn('id="processingCases"', response.text)
         self.assertIn('id="pendingCases"', response.text)
         self.assertIn('id="configurationView"', response.text)
         self.assertIn("SIEM write-back:", response.text)
         self.assertIn('id="healthStatus"', response.text)
         self.assertIn('SIEM ${siemStatus.replaceAll', response.text)
         self.assertIn('id="openRouterApiKeyInput"', response.text)
+        self.assertIn('id="llmModelsInput"', response.text)
         self.assertIn('id="saveLlmConfigButton"', response.text)
         self.assertIn('fetch("/api/config/llm"', response.text)
+        self.assertNotIn('id="alertInput"', response.text)
+        self.assertNotIn('submitAlert()', response.text)
 
-    def test_openrouter_config_requires_token_and_persists_verified_settings(self):
+    def test_openrouter_config_requires_token_and_persists_free_model_pool(self):
         names = (
             "OPENROUTER_API_KEY",
             "OPENROUTER_BASE_URL",
@@ -53,6 +58,9 @@ class HumanReviewTests(unittest.TestCase):
             "ENV_MODELS",
             "SELECTED_LLM_MODEL",
             "CANDIDATE_MODELS",
+            "FREE_MODELS_ONLY",
+            "AUTO_FALLBACK_FREE",
+            "SKIPPED_CONFIG_MODELS",
         )
         previous = {name: getattr(triage_app, name) for name in names}
 
@@ -63,12 +71,27 @@ class HumanReviewTests(unittest.TestCase):
         self.addCleanup(restore_settings)
         with TemporaryDirectory() as directory:
             config_path = Path(directory) / "openrouter.json"
+            verify_result = {
+                "available_models": ["langchain/raven-1:free", "google/gemma-4-31b-it:free"],
+                "unavailable_models": ["nvidia/nemotron-3.5-decision-8b:free"],
+                "live_catalog_count": 300,
+                "live_free_count": 25,
+            }
             with patch("app.OPENROUTER_CONFIG_PATH", str(config_path)), patch(
                 "app.TRIAGE_CONFIG_TOKEN", "config-secret"
             ), patch(
-                "app.verify_openrouter_settings", new_callable=AsyncMock
+                "app.verify_openrouter_settings", new_callable=AsyncMock, return_value=verify_result
             ) as verify:
-                payload = {"api_key": "test-openrouter-key", "model": "openai/gpt-4o-mini"}
+                payload = {
+                    "api_key": "test-openrouter-key",
+                    "models_text": (
+                        "langchain/raven-1:free nvidia/nemotron-3.5-decision-8b:free "
+                        "nvidia/nemotron-3.5-embed-1b:free openai/gpt-4o-mini "
+                        "google/gemma-4-31b-it:free"
+                    ),
+                    "free_only": True,
+                    "auto_fallback_free": True,
+                }
                 unauthorized = self.client.post("/api/config/llm", json=payload)
                 saved = self.client.post(
                     "/api/config/llm",
@@ -77,16 +100,35 @@ class HumanReviewTests(unittest.TestCase):
                 )
                 status = self.client.get("/api/config/llm").json()
 
+                expected_chat = [
+                    "langchain/raven-1:free",
+                    "nvidia/nemotron-3.5-decision-8b:free",
+                    "google/gemma-4-31b-it:free",
+                ]
                 self.assertEqual(unauthorized.status_code, 401)
                 self.assertEqual(saved.status_code, 200)
-                self.assertEqual(saved.json()["model"], payload["model"])
-                self.assertEqual(triage_app.OPENROUTER_API_KEY, payload["api_key"])
-                self.assertEqual(triage_app.CANDIDATE_MODELS, [payload["model"]])
+                body = saved.json()
+                self.assertEqual(body["models"], expected_chat)
+                self.assertEqual(body["skipped_embed_models"], ["nvidia/nemotron-3.5-embed-1b:free"])
+                self.assertEqual(body["skipped_non_free_models"], ["openai/gpt-4o-mini"])
+                self.assertEqual(triage_app.OPENROUTER_API_KEY, "test-openrouter-key")
+                self.assertEqual(triage_app.CANDIDATE_MODELS, expected_chat)
                 self.assertTrue(status["api_key_configured"])
                 self.assertNotIn("api_key", status)
-                verify.assert_awaited_once_with(payload["api_key"], payload["model"])
-                self.assertEqual(json.loads(config_path.read_text())["api_key"], payload["api_key"])
+                verify.assert_awaited_once_with("test-openrouter-key", expected_chat)
+                persisted = json.loads(config_path.read_text())
+                self.assertEqual(persisted["api_key"], "test-openrouter-key")
+                self.assertEqual(persisted["models"], expected_chat)
                 self.assertEqual(stat.S_IMODE(config_path.stat().st_mode), 0o600)
+
+                # Updating model list without re-entering API key reuses saved key
+                updated = self.client.post(
+                    "/api/config/llm",
+                    json={"models_text": "google/gemma-4-31b-it:free", "free_only": True},
+                    headers={"Authorization": "Bearer config-secret"},
+                )
+                self.assertEqual(updated.status_code, 200)
+                self.assertEqual(triage_app.CANDIDATE_MODELS, ["google/gemma-4-31b-it:free"])
 
     def test_openrouter_config_does_not_save_unverified_credentials(self):
         with patch("app.TRIAGE_CONFIG_TOKEN", ""), patch(
@@ -96,11 +138,120 @@ class HumanReviewTests(unittest.TestCase):
         ), patch("app._persist_openrouter_settings") as persist:
             response = self.client.post(
                 "/api/config/llm",
-                json={"api_key": "invalid-key", "model": "openai/gpt-4o-mini"},
+                json={"api_key": "invalid-key", "model": "google/gemma-4-31b-it:free"},
             )
 
         self.assertEqual(response.status_code, 422)
         persist.assert_not_called()
+
+    def test_openrouter_config_rejects_only_embedding_models(self):
+        with patch("app.TRIAGE_CONFIG_TOKEN", ""):
+            response = self.client.post(
+                "/api/config/llm",
+                json={
+                    "api_key": "test-key",
+                    "models_text": "nvidia/nemotron-3.5-embed-1b:free nvidia/nemotron-3.5-embed-8b:free",
+                    "free_only": True,
+                },
+            )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("embedding", response.json()["detail"].lower())
+
+    def test_enqueue_deduplicates_by_alert_id_and_processes_async(self):
+        alert_id = "alert-async-dedup-1"
+        triage_app.ALERT_INDEX.pop(alert_id, None)
+        with patch("app.query_splunk_context", new_callable=AsyncMock, return_value={
+            "status": "ok", "query": {}, "events": [], "active_rules": [],
+        }), patch("app.query_phishtool", new_callable=AsyncMock, return_value={
+            "status": "skipped_no_indicators", "job_id": None, "report": None,
+        }), patch("app.LLM_CONFIGURED", False):
+            with TestClient(app) as client:
+                first = client.post(
+                    "/triage/enqueue",
+                    json={
+                        "datasource": "sysmon",
+                        "rule_name": "Test Rule",
+                        "details": {"alert_id": alert_id, "host.name": "win-1"},
+                    },
+                )
+                second = client.post(
+                    "/triage/enqueue",
+                    json={
+                        "datasource": "sysmon",
+                        "rule_name": "Test Rule",
+                        "details": {"alert_id": alert_id, "host.name": "win-1"},
+                    },
+                )
+                self.assertEqual(first.status_code, 202)
+                self.assertEqual(second.status_code, 202)
+                case_id = first.json()["case_id"]
+                self.assertEqual(second.json()["case_id"], case_id)
+
+                # Wait briefly for worker to finish
+                import time
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    detail = client.get(f"/cases/{case_id}").json()
+                    if detail["pipeline_status"] == "READY_FOR_REVIEW":
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(detail["pipeline_status"], "READY_FOR_REVIEW")
+                self.assertEqual(detail["hitl_status"], "PENDING_HUMAN_REVIEW")
+        CASES_DB.pop(case_id, None)
+        triage_app.ALERT_INDEX.pop(alert_id, None)
+
+    def test_llm_cooldown_switches_on_429_queue_error(self):
+        triage_app.MODEL_HEALTH.clear()
+        self.addCleanup(triage_app.MODEL_HEALTH.clear)
+
+        class FakeResponse:
+            def __init__(self, status_code, body, headers=None):
+                self.status_code = status_code
+                self._body = body
+                self.text = json.dumps(body) if isinstance(body, dict) else str(body)
+                self.headers = headers or {}
+
+            def json(self):
+                return self._body
+
+        calls = []
+
+        async def fake_post(url, headers=None, json=None):
+            model = json["model"]
+            calls.append(model)
+            if model == "model/a:free":
+                return FakeResponse(429, {"error": {"message": "Rate limit / wait queue"}}, {"retry-after": "120"})
+            return FakeResponse(
+                200,
+                {
+                    "choices": [{
+                        "message": {
+                            "content": '{"verdict":"Suspicious","confidence":77,"key_evidence":["e1"],"recommended_action":"check","rule_tuning":{"target_rule":"R","tuning_needed":false,"problem":"","proposed_condition":"","example_query":""}}'
+                        }
+                    }]
+                },
+            )
+
+        with patch.object(triage_app, "LLM_CONFIGURED", True), \
+             patch.object(triage_app, "OPENROUTER_API_KEY", "sk-test"), \
+             patch.object(triage_app, "CANDIDATE_MODELS", ["model/a:free", "model/b:free"]), \
+             patch.object(triage_app, "AUTO_FALLBACK_FREE", False), \
+             patch.dict(triage_app.CATALOG_CACHE, {"status": "ok_live_catalog", "base_url": triage_app.OPENROUTER_BASE_URL, "live_ids": ["model/a:free", "model/b:free"], "fetched_at": 1e18}), \
+             patch("app.query_splunk_context", new_callable=AsyncMock, return_value={"status": "ok", "query": {}, "events": [], "active_rules": []}), \
+             patch("app.query_phishtool", new_callable=AsyncMock, return_value={"status": "skipped_no_indicators", "job_id": None, "report": None}), \
+             patch("httpx.AsyncClient.post", side_effect=fake_post):
+            res1 = self.client.post("/triage", json={"datasource": "sysmon", "rule_name": "R", "details": {"host.name": "h1"}})
+            self.assertEqual(res1.status_code, 200)
+            self.assertEqual(res1.json()["model_used"], "model/b:free")
+            self.assertEqual(calls, ["model/a:free", "model/b:free"])
+
+            # Next alert should skip model/a:free because it's on cooldown
+            res2 = self.client.post("/triage", json={"datasource": "sysmon", "rule_name": "R", "details": {"host.name": "h2"}})
+            self.assertEqual(res2.status_code, 200)
+            self.assertEqual(res2.json()["model_used"], "model/b:free")
+            self.assertEqual(calls, ["model/a:free", "model/b:free", "model/b:free"])
+            CASES_DB.pop(res1.json()["case_id"], None)
+            CASES_DB.pop(res2.json()["case_id"], None)
 
     def test_health_reports_unconfigured_connectors(self):
         with patch("app.LLM_CONFIGURED", False):
@@ -264,6 +415,70 @@ class HumanReviewTests(unittest.TestCase):
         self.assertIn("/api/rules/Uncommon%20Parent-Child%20Process%20Relationship/tune", splunk_post.call_args_list[0].args[0])
         self.assertEqual(response.json()["writeback"]["status"], "COMPLETED")
         self.assertEqual(CASES_DB[self.case_id]["audit_log"][0]["writeback"]["status"], "COMPLETED")
+
+    def test_process_playbook_elevates_verdict_and_hands_iocs_to_phishtool(self):
+        playbook = {
+            "status": "ok",
+            "command_analysis": {
+                "risk_score": 85,
+                "severity": "HIGH",
+                "lolbins": ["powershell.exe"],
+                "decoded_strings": [{"decoded": "IEX (DownloadString('https://drop.invalid/x.ps1'))"}],
+            },
+            "prevalence": {"rarity": "RARE_FIRST_SEEN", "total_matches": 1, "distinct_hosts": 1},
+            "correlated_emails": {"match_count": 1, "matches": [{"sender": "bad@phish.invalid"}]},
+            "extracted_network_iocs": {"urls": ["https://drop.invalid/x.ps1"], "domains": ["drop.invalid"], "ips": []},
+        }
+        with patch.object(triage_app, "TOOL_GATEWAY_URL", "http://tool-gateway:8020"), \
+             patch.object(triage_app, "LLM_CONFIGURED", False), \
+             patch("app.query_splunk_context", new_callable=AsyncMock, return_value={"status": "ok", "events": [], "active_rules": []}), \
+             patch("app.run_process_playbook", new_callable=AsyncMock, return_value=playbook), \
+             patch("app.query_phishtool", new_callable=AsyncMock, return_value={"status": "ok", "job_id": "j-ioc", "report": {"risk": {"score": 40, "severity": "SUSPICIOUS"}}}) as phish_mock:
+            res = self.client.post(
+                "/triage",
+                json={
+                    "datasource": "sysmon",
+                    "rule_name": "Uncommon Parent-Child Process Relationship",
+                    "details": {
+                        "host.name": "win-wkst-14",
+                        "process.parent.name": "winword.exe",
+                        "process.name": "powershell.exe",
+                        "process.command_line": "powershell.exe -enc SQBFAFgA",
+                    },
+                },
+            )
+        self.assertEqual(res.status_code, 200)
+        case = res.json()
+        self.assertIn("True Positive", case["structured_result"]["verdict"])
+        self.assertEqual(case["playbook_context"]["command_analysis"]["risk_score"], 85)
+        self.assertIn("https://drop.invalid/x.ps1", phish_mock.call_args.kwargs["extra_iocs"]["urls"])
+        CASES_DB.pop(case["case_id"], None)
+
+    def test_playbooks_catalog_and_matching(self):
+        html = self.client.get("/").text
+        self.assertIn('id="playbooksView"', html)
+        self.assertIn('data-view="playbooks"', html)
+
+        res = self.client.get("/api/playbooks")
+        self.assertEqual(res.status_code, 200)
+        ids = [p["id"] for p in res.json()["playbooks"]]
+        self.assertEqual(ids, ["PB-001", "PB-002", "PB-003"])
+
+        with patch.object(triage_app, "LLM_CONFIGURED", False), \
+             patch("app.query_splunk_context", new_callable=AsyncMock, return_value={"status": "ok", "events": [], "active_rules": []}), \
+             patch("app.query_phishtool", new_callable=AsyncMock, return_value={"status": "skipped_no_indicators", "job_id": None, "report": None}):
+            c_email = self.client.post("/triage", json={"datasource": "email", "details": {"sender": "a@b.invalid"}}).json()
+            c_sysmon = self.client.post("/triage", json={"datasource": "sysmon", "details": {"host.name": "h1"}}).json()
+            c_other = self.client.post("/triage", json={"datasource": "firewall", "details": {"ip": "1.2.3.4"}}).json()
+
+        self.assertEqual(c_email["playbook_id"], "PB-001")
+        self.assertEqual(c_sysmon["playbook_id"], "PB-002")
+        self.assertEqual(c_other["playbook_id"], "PB-003")
+        # PB-002 sysmon alert with no URLs must NOT run/trace PhishTool
+        self.assertEqual(c_sysmon["phishtool_context"]["status"], "not_in_playbook")
+        self.assertFalse(any("PhishTool" in s["agent"] for s in c_sysmon["trace"]))
+        for c in (c_email, c_sysmon, c_other):
+            CASES_DB.pop(c["case_id"], None)
 
 
 if __name__ == "__main__":

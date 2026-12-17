@@ -1,0 +1,1401 @@
+"""Privileged Tool Vault Gateway for the SOC Triage Agent.
+
+Holds backend credentials (Splunk-Light / PhishTool), enforces dual-lane auth
+(read-only tool invocation vs. HITL-gated write-back), per-case call quotas,
+bounded response limits, and an invocation audit log.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hmac
+import ipaddress
+import json
+import os
+import re
+import threading
+import time
+import uuid
+from collections import deque
+from datetime import datetime, timezone
+from typing import Any, Literal
+from urllib.parse import quote, urlsplit
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+
+from cmd_analyzer import analyze_commandline
+
+app = FastAPI(title="SOC Tool Vault Gateway", version="1.0.0")
+
+SPLUNK_BASE_URL = os.getenv("SPLUNK_BASE_URL", "").strip().rstrip("/")
+SPLUNK_HEC_TOKEN = os.getenv("SPLUNK_HEC_TOKEN", "").strip()
+PHISHTOOL_URL = os.getenv("PHISHTOOL_URL", "").strip().rstrip("/")
+PHISHTOOL_API_KEY = os.getenv("PHISHTOOL_API_KEY", "").strip()
+VT_API_KEY = os.getenv("VT_API_KEY", "").strip()
+VT_CACHE_TTL_SECONDS = max(60, int(os.getenv("VT_CACHE_TTL_SECONDS", "3600")))
+ENFORCE_PLAYBOOK_POLICY = os.getenv("ENFORCE_PLAYBOOK_POLICY", "false").strip().lower() in {"1", "true", "yes"}
+TOOL_GATEWAY_READ_TOKEN = os.getenv("TOOL_GATEWAY_READ_TOKEN", "").strip()
+TOOL_GATEWAY_WRITE_TOKEN = os.getenv("TOOL_GATEWAY_WRITE_TOKEN", "").strip()
+MAX_TOOL_CALLS_PER_CASE = max(1, min(100, int(os.getenv("MAX_TOOL_CALLS_PER_CASE", "20"))))
+PHISHTOOL_POLL_TIMEOUT_SECONDS = max(1, min(300, int(os.getenv("PHISHTOOL_POLL_TIMEOUT_SECONDS", "180"))))
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+AUDIT_LOCK = threading.RLock()
+AUDIT_LOG: deque[dict[str, Any]] = deque(maxlen=1000)
+IN_FLIGHT: dict[str, dict[str, Any]] = {}
+CASE_CALL_COUNTS: dict[str, int] = {}
+VT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+# Authoritative Playbook-Based Access Control (PBAC) policy enforced by Tool Vault Gateway.
+# AI agents may ONLY invoke tools explicitly listed for their active playbook.
+PLAYBOOK_TOOL_POLICY: dict[str, set[str]] = {
+    "PB-001": {"siem.search_events", "phish.analyze_payload", "vt.lookup_ioc"},
+    "PB-002": {
+        "siem.search_events",
+        "cmd.analyze_commandline",
+        "siem.get_process_tree",
+        "siem.get_process_prevalence",
+        "siem.correlate_user_email",
+        "vt.lookup_ioc",
+    },
+    "PB-003": {"siem.search_events", "vt.lookup_ioc"},
+}
+
+READ_ONLY_TOOL_CATALOG: list[dict[str, Any]] = [
+    {
+        "name": "siem.search_events",
+        "category": "SIEM",
+        "backend": "siem",
+        "lane": "read",
+        "description": "Search bounded historical SIEM events by host, sender, process_name, or parent_process.",
+        "parameters": {
+            "host": "string (optional)",
+            "sender": "string (optional)",
+            "process_name": "string (optional)",
+            "parent_process": "string (optional)",
+            "since_hours": "int 1..720 (default 168)",
+            "limit": "int 1..25 (default 10)",
+        },
+    },
+    {
+        "name": "siem.get_process_tree",
+        "category": "SIEM",
+        "backend": "siem",
+        "lane": "read",
+        "description": "Retrieve parent, sibling, and child process-creation events on a host.",
+        "parameters": {
+            "host": "string (required)",
+            "process_name": "string (optional)",
+            "parent_process": "string (optional)",
+            "since_hours": "int 1..168 (default 24)",
+        },
+    },
+    {
+        "name": "siem.get_process_prevalence",
+        "category": "SIEM",
+        "backend": "siem",
+        "lane": "read",
+        "description": "Check 30-day host/fleet prevalence and rarity for a process (and optional parent).",
+        "parameters": {
+            "process_name": "string (required)",
+            "parent_process": "string (optional)",
+            "host": "string (optional)",
+            "since_hours": "int 1..8760 (default 720)",
+        },
+    },
+    {
+        "name": "siem.get_host_timeline",
+        "category": "SIEM",
+        "backend": "siem",
+        "lane": "read",
+        "description": "Fetch recent chronological events for a host to inspect surrounding activity.",
+        "parameters": {
+            "host": "string (required)",
+            "since_hours": "int 1..168 (default 24)",
+            "limit": "int 1..25 (default 20)",
+        },
+    },
+    {
+        "name": "siem.correlate_user_email",
+        "category": "SIEM",
+        "backend": "siem",
+        "lane": "read",
+        "description": "Search recent email events mentioning a username or address to correlate phishing with endpoint alerts.",
+        "parameters": {
+            "user": "string (required, e.g. CORP\\\\river or river@example.com)",
+            "since_hours": "int 1..168 (default 48)",
+        },
+    },
+    {
+        "name": "cmd.analyze_commandline",
+        "category": "CMD Analyzer",
+        "backend": "cmd_analyzer",
+        "lane": "read",
+        "description": "Deterministic local command-line analyzer: Base64 decoding, LOLBins, suspicious flags, MITRE hints, IOC extraction. Never executes commands.",
+        "parameters": {
+            "command_line": "string",
+            "process_name": "string (optional)",
+            "parent_process": "string (optional)",
+        },
+    },
+    {
+        "name": "phish.analyze_payload",
+        "category": "PhishTool",
+        "backend": "phishtool",
+        "lane": "read",
+        "description": "Submit normalized email/EML/IOC payload to the PhishTool Redis queue and poll for the deterministic report.",
+        "parameters": {"payload": "object (PhishTool JSON or eml_base64 contract)"},
+    },
+    {
+        "name": "vt.lookup_ioc",
+        "category": "Threat Intel",
+        "backend": "virustotal",
+        "lane": "read",
+        "description": "Query VirusTotal v3 API for an IP, domain, URL, or MD5/SHA1/SHA256 hash. Cached 1h; skips private IPs and RFC-2606 non-routable domains.",
+        "parameters": {
+            "ioc": "string (required: IP, domain, URL, or file hash)",
+            "ioc_type": "string optional: auto | ip | domain | url | hash (default auto)",
+        },
+    },
+]
+ALLOWED_READ_TOOLS = {item["name"] for item in READ_ONLY_TOOL_CATALOG}
+
+
+class InvokeToolRequest(BaseModel):
+    case_id: str = Field(default="ad-hoc", max_length=200)
+    playbook_id: str | None = Field(default=None, max_length=60)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class WritebackTuneRequest(BaseModel):
+    rule_name: str = Field(min_length=1, max_length=300)
+    decision: Literal["approved_all"]
+    case_id: str = Field(default="", max_length=200)
+    reviewer: str = Field(default="SOC Analyst", max_length=200)
+    analyst_notes: str = Field(default="", max_length=2000)
+    proposed_condition: str = Field(default="", max_length=4000)
+
+
+class WritebackCloseAlertRequest(BaseModel):
+    alert_id: str = Field(min_length=1, max_length=200)
+    decision: Literal["approved_all"]
+    status: Literal["CLOSED_BENIGN_FP", "ESCALATED", "CLOSED"]
+    case_id: str = Field(default="", max_length=200)
+    reviewer: str = Field(default="SOC Analyst", max_length=200)
+    analyst_notes: str = Field(default="", max_length=2000)
+
+
+def _check_bearer(request: Request, expected: str, label: str) -> None:
+    if not expected:
+        return
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer ") or not hmac.compare_digest(auth[7:], expected):
+        raise HTTPException(status_code=401, detail=f"Valid Bearer {label} token required")
+
+
+async def require_read_token(request: Request) -> None:
+    _check_bearer(request, TOOL_GATEWAY_READ_TOKEN, "read")
+
+
+async def require_write_token(request: Request) -> None:
+    _check_bearer(request, TOOL_GATEWAY_WRITE_TOKEN, "write")
+
+
+def _safe_preview(obj: Any, max_chars: int = 12000) -> Any:
+    try:
+        raw = json.dumps(obj, ensure_ascii=False, default=str)
+    except Exception:
+        return {"preview": str(obj)[:max_chars]}
+    if len(raw) <= max_chars:
+        try:
+            return json.loads(raw)
+        except Exception:
+            return raw
+    return {"truncated": True, "preview": raw[:max_chars]}
+
+
+def _summarize_result(tool: str, result: Any) -> str:
+    if not isinstance(result, dict):
+        return str(result)[:160]
+    if result.get("status") == "error":
+        return str(result.get("error") or "error")[:160]
+    if tool == "siem.search_events":
+        return f"{len(result.get('events', []))} event(s) (total {result.get('total_matches', 0)})"
+    if tool == "siem.get_process_tree":
+        return f"{len(result.get('children', []))} child, {len(result.get('siblings', []))} sibling on {result.get('host', '—')}"
+    if tool == "siem.get_process_prevalence":
+        return f"{result.get('rarity', '—')} ({result.get('total_matches', 0)} across {result.get('distinct_hosts', 0)} host(s))"
+    if tool == "siem.get_host_timeline":
+        return f"{len(result.get('events', []))} event(s) on {result.get('host', '—')}"
+    if tool == "siem.correlate_user_email":
+        return f"{result.get('match_count', 0)} email(s) matching '{result.get('user_query', '')}'"
+    if tool == "cmd.analyze_commandline":
+        return f"risk {result.get('risk_score', 0)}/100 ({result.get('severity', 'CLEAN')}), {len(result.get('decoded_strings', []))} decoded"
+    if tool == "phish.analyze_payload":
+        risk = (result.get("report") or {}).get("risk") or {}
+        if risk:
+            return f"job {result.get('job_id', '')[:8]}… · score {risk.get('score', 0)} ({risk.get('severity', 'OK')})"
+        return str(result.get("status") or "ok")
+    if tool == "vt.lookup_ioc":
+        if result.get("verdict"):
+            c = " (cached)" if result.get("cached") else ""
+            return f"{result.get('ioc', '')[:48]} → {result.get('verdict')} ({result.get('malicious', 0)} mal / {result.get('suspicious', 0)} susp){c}"
+        return f"{result.get('ioc', '')[:48]} → {result.get('status', 'ok')}"
+    if tool.startswith("writeback."):
+        return str(result.get("status") or "ok")
+    return str(result.get("status") or "ok")[:160]
+
+
+def _tool_category(tool: str) -> str:
+    if tool.startswith("siem.") or tool.startswith("writeback.splunk."):
+        return "SIEM"
+    if tool.startswith("phish."):
+        return "PhishTool"
+    if tool.startswith("cmd."):
+        return "CMD Analyzer"
+    if tool.startswith("vt."):
+        return "Threat Intel"
+    return "Other"
+
+
+def _record_audit(
+    case_id: str,
+    tool: str,
+    lane: str,
+    status: str,
+    duration_ms: float,
+    args_keys: list[str],
+    detail: str = "",
+    *,
+    playbook_id: str = "",
+    arguments: Any = None,
+    result_summary: str = "",
+    result_snapshot: Any = None,
+) -> None:
+    with AUDIT_LOCK:
+        AUDIT_LOG.appendleft(
+            {
+                "id": uuid.uuid4().hex[:10],
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "case_id": case_id[:200],
+                "playbook_id": playbook_id[:60],
+                "tool": tool,
+                "category": _tool_category(tool),
+                "lane": lane,
+                "status": status,
+                "duration_ms": round(duration_ms, 1),
+                "args_keys": args_keys[:20],
+                "arguments": _safe_preview(arguments, 4000) if arguments is not None else {},
+                "summary": result_summary or detail[:200] or status,
+                "detail": detail[:240],
+                "result": _safe_preview(result_snapshot, 12000) if result_snapshot is not None else None,
+            }
+        )
+
+
+def _consume_case_quota(case_id: str) -> None:
+    if not case_id or case_id == "ad-hoc":
+        return
+    with AUDIT_LOCK:
+        used = CASE_CALL_COUNTS.get(case_id, 0)
+        if used >= MAX_TOOL_CALLS_PER_CASE:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Case {case_id} exceeded tool call quota ({MAX_TOOL_CALLS_PER_CASE})",
+            )
+        CASE_CALL_COUNTS[case_id] = used + 1
+
+
+def _splunk_headers() -> dict[str, str]:
+    headers = {"Accept": "application/json"}
+    if SPLUNK_HEC_TOKEN:
+        headers["Authorization"] = f"Splunk {SPLUNK_HEC_TOKEN}"
+    return headers
+
+
+def _phishtool_headers() -> dict[str, str]:
+    headers = {"Accept": "application/json"}
+    if PHISHTOOL_API_KEY:
+        headers["Authorization"] = f"Bearer {PHISHTOOL_API_KEY}"
+    return headers
+
+
+async def _probe(url: str) -> dict[str, str]:
+    if not url:
+        return {"status": "NOT_CONFIGURED", "details": "Base URL is empty."}
+    try:
+        async with httpx.AsyncClient(timeout=2.5, follow_redirects=False, trust_env=False) as client:
+            resp = await client.get(f"{url}/health")
+        if resp.status_code != 200:
+            return {"status": "DISCONNECTED", "details": f"HTTP {resp.status_code}"}
+        body = resp.json()
+        if isinstance(body, dict) and body.get("status") == "ok":
+            return {"status": "CONNECTED", "details": "Health endpoint responded successfully."}
+        return {"status": "DISCONNECTED", "details": "Unexpected health payload."}
+    except (httpx.HTTPError, ValueError) as exc:
+        return {"status": "DISCONNECTED", "details": f"Probe failed ({type(exc).__name__})."}
+
+
+async def _splunk_get(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    if not SPLUNK_BASE_URL:
+        return {"status": "not_configured", "events": [], "active_rules": []}
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=False, trust_env=False) as client:
+        resp = await client.get(f"{SPLUNK_BASE_URL}{path}", params=params, headers=_splunk_headers())
+        resp.raise_for_status()
+        if len(resp.content) > MAX_RESPONSE_BYTES:
+            raise ValueError("SIEM response exceeded 2 MiB limit")
+        data = resp.json()
+    return data if isinstance(data, dict) else {}
+
+
+async def _tool_siem_search(args: dict[str, Any]) -> dict[str, Any]:
+    if not SPLUNK_BASE_URL:
+        return {"status": "not_configured", "events": [], "active_rules": []}
+    params: dict[str, str] = {}
+    for key in ("host", "sender", "process_name", "parent_process"):
+        val = args.get(key)
+        if val not in (None, ""):
+            params[key] = str(val)[:500]
+    since_hours = max(1, min(720, int(args.get("since_hours") or 168)))
+    limit = max(1, min(25, int(args.get("limit") or 10)))
+    params["since_hours"] = str(since_hours)
+    params["limit"] = str(limit)
+    data = await _splunk_get("/api/events/search", params)
+    events = data.get("events", [])
+    rules = data.get("active_rules", [])
+    return {
+        "status": "ok",
+        "query": params,
+        "total_matches": data.get("total", len(events)),
+        "events": events[:limit],
+        "active_rules": rules[:20],
+    }
+
+
+async def _tool_process_tree(args: dict[str, Any]) -> dict[str, Any]:
+    host = str(args.get("host") or "").strip()[:255]
+    if not host:
+        return {"status": "skipped_missing_host", "host": "", "children": [], "siblings": [], "parent_events": []}
+    proc = str(args.get("process_name") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    parent = str(args.get("parent_process") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+    since_hours = max(1, min(168, int(args.get("since_hours") or 24)))
+    data = await _splunk_get("/api/events/search", {"host": host, "since_hours": str(since_hours), "limit": "50"})
+    events = data.get("events", [])
+    children = []
+    siblings = []
+    parent_events = []
+    for ev in events:
+        ep = str(ev.get("process_name") or "").lower()
+        epp = str(ev.get("parent_process") or "").lower()
+        summary = {
+            "event_id": ev.get("event_id"),
+            "time": ev.get("time"),
+            "process_name": ep,
+            "parent_process": epp,
+            "command_line": (
+                ev.get("event", {}).get("process", {}).get("command_line")
+                or ev.get("event", {}).get("process.command_line")
+                or ev.get("event", {}).get("CommandLine")
+                or ""
+            )[:300],
+        }
+        if proc and epp == proc:
+            children.append(summary)
+        if parent and epp == parent and ep != proc:
+            siblings.append(summary)
+        if parent and ep == parent:
+            parent_events.append(summary)
+    return {
+        "status": "ok",
+        "host": host,
+        "target_process": proc,
+        "target_parent": parent,
+        "host_events_scanned": len(events),
+        "parent_events": parent_events[:10],
+        "children": children[:15],
+        "siblings": siblings[:10],
+    }
+
+
+async def _tool_process_prevalence(args: dict[str, Any]) -> dict[str, Any]:
+    proc = str(args.get("process_name") or "").strip()[:255]
+    if not proc:
+        return {"status": "skipped_missing_process"}
+    if not SPLUNK_BASE_URL:
+        return {"status": "not_configured"}
+    params: dict[str, str] = {
+        "process_name": proc,
+        "since_hours": str(max(1, min(8760, int(args.get("since_hours") or 720)))),
+    }
+    if args.get("parent_process"):
+        params["parent_process"] = str(args["parent_process"])[:255]
+    if args.get("host"):
+        params["host"] = str(args["host"])[:255]
+    data = await _splunk_get("/api/events/prevalence", params)
+    return {"status": "ok", **data}
+
+
+async def _tool_host_timeline(args: dict[str, Any]) -> dict[str, Any]:
+    host = str(args.get("host") or "").strip()[:255]
+    if not host:
+        return {"status": "skipped_missing_host", "events": []}
+    since_hours = max(1, min(168, int(args.get("since_hours") or 24)))
+    limit = max(1, min(25, int(args.get("limit") or 20)))
+    data = await _splunk_get("/api/events/search", {"host": host, "since_hours": str(since_hours), "limit": str(limit)})
+    items = [
+        {
+            "event_id": ev.get("event_id"),
+            "time": ev.get("time"),
+            "sourcetype": ev.get("sourcetype"),
+            "sender": ev.get("sender"),
+            "process_name": ev.get("process_name"),
+            "parent_process": ev.get("parent_process"),
+        }
+        for ev in data.get("events", [])[:limit]
+    ]
+    return {"status": "ok", "host": host, "total_matches": data.get("total", len(items)), "events": items}
+
+
+async def _tool_correlate_user_email(args: dict[str, Any]) -> dict[str, Any]:
+    raw_user = str(args.get("user") or "").strip()
+    if not raw_user:
+        return {"status": "skipped_missing_user", "matches": []}
+    username = raw_user.rsplit("\\", 1)[-1].split("@", 1)[0].strip().lower()
+    if len(username) < 2:
+        return {"status": "skipped_missing_user", "matches": []}
+    since_hours = max(1, min(168, int(args.get("since_hours") or 48)))
+    data = await _splunk_get("/api/events/search", {"since_hours": str(since_hours), "limit": "100"})
+    matches = []
+    for ev in data.get("events", []):
+        if "email" not in str(ev.get("sourcetype") or "").lower() and not ev.get("sender"):
+            continue
+        blob = json.dumps(ev.get("event", {}), ensure_ascii=False).lower()
+        sender = str(ev.get("sender") or "").lower()
+        if username in sender or username in blob:
+            inner = ev.get("event") if isinstance(ev.get("event"), dict) else {}
+            matches.append(
+                {
+                    "event_id": ev.get("event_id"),
+                    "time": ev.get("time"),
+                    "sender": ev.get("sender"),
+                    "recipient": inner.get("recipient") or inner.get("to") or "",
+                    "subject": str(inner.get("subject") or "")[:200],
+                    "has_link": inner.get("has_link"),
+                    "auth_result": inner.get("auth_result"),
+                }
+            )
+        if len(matches) >= 10:
+            break
+    return {"status": "ok", "user_query": username, "match_count": len(matches), "matches": matches}
+
+
+async def _tool_phish_analyze(args: dict[str, Any]) -> dict[str, Any]:
+    if not PHISHTOOL_URL:
+        return {"status": "not_configured", "job_id": None, "report": None}
+    payload = args.get("payload")
+    if not isinstance(payload, dict) or not payload:
+        return {"status": "error", "job_id": None, "error": "Missing payload object", "report": None}
+    if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > 1024 * 1024:
+        return {"status": "error", "job_id": None, "error": "Payload exceeds 1 MiB limit", "report": None}
+    headers = _phishtool_headers()
+    deadline = asyncio.get_running_loop().time() + PHISHTOOL_POLL_TIMEOUT_SECONDS
+    job_id = None
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(connect=4.0, read=8.0, write=12.0, pool=4.0),
+        follow_redirects=False,
+        trust_env=False,
+    ) as client:
+        resp = await client.post(f"{PHISHTOOL_URL}/queue/submit", json=payload, headers=headers)
+        resp.raise_for_status()
+        job_id = resp.json().get("job_id")
+        if not isinstance(job_id, str) or not job_id:
+            raise ValueError("PhishTool did not return a job_id")
+        while asyncio.get_running_loop().time() < deadline:
+            r = await client.get(f"{PHISHTOOL_URL}/queue/result/{quote(job_id, safe='')}", headers=headers)
+            r.raise_for_status()
+            if len(r.content) > MAX_RESPONSE_BYTES:
+                raise ValueError("PhishTool report exceeded 2 MiB limit")
+            body = r.json()
+            state = body.get("status")
+            if state == "completed":
+                report = body.get("report")
+                return {
+                    "status": "partial" if (report or {}).get("analysis", {}).get("status") != "completed" else "ok",
+                    "job_id": job_id,
+                    "report": report,
+                }
+            if state == "failed":
+                return {"status": "error", "job_id": job_id, "error": str(body.get("error") or "failed")[:400], "report": None}
+            await asyncio.sleep(min(0.5, max(0.0, deadline - asyncio.get_running_loop().time())))
+    return {"status": "timeout", "job_id": job_id, "error": "PhishTool job timed out", "report": None}
+
+
+_NON_ROUTABLE_TLDS = {"invalid", "local", "localhost", "example", "test", "internal", "lan", "home", "corp"}
+_HASH_RE = re.compile(r"^[A-Fa-f0-9]{32}$|^[A-Fa-f0-9]{40}$|^[A-Fa-f0-9]{64}$")
+_DOMAIN_RE = re.compile(r"^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$", re.I)
+
+
+def _detect_ioc_type(ioc: str) -> str:
+    s = ioc.strip()
+    if s.lower().startswith(("http://", "https://")):
+        return "url"
+    if _HASH_RE.match(s):
+        return "hash"
+    try:
+        ipaddress.ip_address(s)
+        return "ip"
+    except ValueError:
+        pass
+    if _DOMAIN_RE.match(s):
+        return "domain"
+    return "unknown"
+
+
+def _is_non_routable_host(host: str) -> bool:
+    h = host.strip().lower().rstrip(".")
+    if not h or h == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+        return not ip.is_global
+    except ValueError:
+        pass
+    tld = h.rsplit(".", 1)[-1] if "." in h else h
+    return tld in _NON_ROUTABLE_TLDS
+
+
+async def _tool_vt_lookup(args: dict[str, Any]) -> dict[str, Any]:
+    raw_ioc = str(args.get("ioc") or "").strip().replace("[.]", ".").replace("hxxp://", "http://").replace("hxxps://", "https://")
+    if not raw_ioc or len(raw_ioc) > 2048:
+        return {"status": "error", "ioc": raw_ioc[:100], "error": "Invalid or empty IOC"}
+    req_type = str(args.get("ioc_type") or "auto").strip().lower()
+    ioc_type = _detect_ioc_type(raw_ioc) if req_type == "auto" else req_type
+    if ioc_type not in {"ip", "domain", "url", "hash"}:
+        return {"status": "error", "ioc": raw_ioc[:120], "ioc_type": ioc_type, "error": "Unsupported IOC type (use ip, domain, url, or hash)"}
+
+    if ioc_type == "ip":
+        if _is_non_routable_host(raw_ioc):
+            return {"status": "skipped_non_routable", "ioc": raw_ioc, "ioc_type": "ip", "verdict": "SKIPPED", "detail": "Private/non-global IP skipped."}
+        endpoint = f"https://www.virustotal.com/api/v3/ip_addresses/{quote(raw_ioc, safe='')}"
+    elif ioc_type == "domain":
+        dom = raw_ioc.lower().rstrip(".")
+        if _is_non_routable_host(dom):
+            return {"status": "skipped_non_routable", "ioc": dom, "ioc_type": "domain", "verdict": "SKIPPED", "detail": "Reserved/internal domain skipped."}
+        raw_ioc = dom
+        endpoint = f"https://www.virustotal.com/api/v3/domains/{quote(dom, safe='')}"
+    elif ioc_type == "url":
+        parsed = urlsplit(raw_ioc)
+        if not parsed.hostname or _is_non_routable_host(parsed.hostname):
+            return {"status": "skipped_non_routable", "ioc": raw_ioc[:200], "ioc_type": "url", "verdict": "SKIPPED", "detail": "URL points to private/reserved host."}
+        url_id = base64.urlsafe_b64encode(raw_ioc.encode("utf-8")).decode("ascii").rstrip("=")
+        endpoint = f"https://www.virustotal.com/api/v3/urls/{url_id}"
+    else:
+        raw_ioc = raw_ioc.lower()
+        endpoint = f"https://www.virustotal.com/api/v3/files/{raw_ioc}"
+
+    if not VT_API_KEY:
+        return {"status": "not_configured", "ioc": raw_ioc[:200], "ioc_type": ioc_type, "error": "VT_API_KEY is not configured in tool-gateway"}
+
+    cache_key = f"{ioc_type}:{raw_ioc}"
+    now_mono = time.monotonic()
+    with AUDIT_LOCK:
+        cached = VT_CACHE.get(cache_key)
+    if cached and cached[0] > now_mono:
+        return {**cached[1], "cached": True}
+
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+        resp = await client.get(endpoint, headers={"x-apikey": VT_API_KEY, "Accept": "application/json"})
+
+    if resp.status_code == 404:
+        summary = {"status": "not_found", "ioc": raw_ioc[:200], "ioc_type": ioc_type, "malicious": 0, "suspicious": 0, "harmless": 0, "undetected": 0, "reputation": 0, "verdict": "UNKNOWN", "cached": False}
+    elif resp.status_code == 429:
+        return {"status": "rate_limited", "ioc": raw_ioc[:200], "ioc_type": ioc_type, "error": "VirusTotal rate limit reached (HTTP 429)"}
+    elif resp.status_code in {401, 403}:
+        return {"status": "error", "ioc": raw_ioc[:200], "ioc_type": ioc_type, "error": f"VirusTotal rejected API key (HTTP {resp.status_code})"}
+    else:
+        resp.raise_for_status()
+        attrs = ((resp.json() or {}).get("data") or {}).get("attributes") or {}
+        stats = attrs.get("last_analysis_stats") or {}
+        mal = int(stats.get("malicious") or 0)
+        susp = int(stats.get("suspicious") or 0)
+        harm = int(stats.get("harmless") or 0)
+        undet = int(stats.get("undetected") or 0)
+        verdict = "MALICIOUS" if mal >= 2 else ("SUSPICIOUS" if (mal == 1 or susp >= 2) else ("CLEAN" if (harm + undet) > 0 else "UNKNOWN"))
+        last_ts = attrs.get("last_analysis_date")
+        summary = {
+            "status": "ok",
+            "ioc": raw_ioc[:200],
+            "ioc_type": ioc_type,
+            "malicious": mal,
+            "suspicious": susp,
+            "harmless": harm,
+            "undetected": undet,
+            "reputation": attrs.get("reputation", 0),
+            "verdict": verdict,
+            "as_owner": attrs.get("as_owner") or attrs.get("registrar") or "",
+            "country": attrs.get("country") or "",
+            "last_analysis_date": datetime.fromtimestamp(int(last_ts), timezone.utc).isoformat() if last_ts else None,
+            "cached": False,
+        }
+
+    with AUDIT_LOCK:
+        if len(VT_CACHE) > 2000:
+            VT_CACHE.clear()
+        VT_CACHE[cache_key] = (now_mono + VT_CACHE_TTL_SECONDS, summary)
+    return summary
+
+
+@app.get("/health")
+async def health():
+    siem, phish = await asyncio.gather(_probe(SPLUNK_BASE_URL), _probe(PHISHTOOL_URL))
+    with AUDIT_LOCK:
+        vt_cached_count = len(VT_CACHE)
+    return {
+        "status": "ok",
+        "service": "tool-vault-gateway",
+        "tools_count": len(READ_ONLY_TOOL_CATALOG),
+        "read_auth_configured": bool(TOOL_GATEWAY_READ_TOKEN),
+        "write_auth_configured": bool(TOOL_GATEWAY_WRITE_TOKEN),
+        "playbook_policy_enforced": ENFORCE_PLAYBOOK_POLICY,
+        "max_calls_per_case": MAX_TOOL_CALLS_PER_CASE,
+        "vt_cache_entries": vt_cached_count,
+        "backends": {
+            "siem": siem,
+            "phishtool": phish,
+            "virustotal": {
+                "status": "CONNECTED" if VT_API_KEY else "NOT_CONFIGURED",
+                "details": f"VT API key vaulted (hidden). Cache entries: {vt_cached_count}." if VT_API_KEY else "Set VT_API_KEY in root .env.",
+            },
+            "cmd_analyzer": {"status": "CONNECTED", "details": "Local deterministic analyzer (no shell execution)."},
+        },
+    }
+
+
+@app.get("/policy", dependencies=[Depends(require_read_token)])
+def get_policy():
+    return {
+        "enforced": ENFORCE_PLAYBOOK_POLICY,
+        "playbooks": {pb: sorted(tools) for pb, tools in PLAYBOOK_TOOL_POLICY.items()},
+    }
+
+
+@app.get("/tools", dependencies=[Depends(require_read_token)])
+def list_tools():
+    return {"total": len(READ_ONLY_TOOL_CATALOG), "tools": READ_ONLY_TOOL_CATALOG}
+
+
+@app.get("/audit", dependencies=[Depends(require_read_token)])
+def get_audit(limit: int = 100):
+    bounded = max(1, min(500, limit))
+    with AUDIT_LOCK:
+        return {"total": len(AUDIT_LOG), "audit": list(AUDIT_LOG)[:bounded]}
+
+
+@app.post("/tools/{tool_name}/invoke", dependencies=[Depends(require_read_token)])
+async def invoke_tool(tool_name: str, req: InvokeToolRequest):
+    pb_id = (req.playbook_id or "").strip().upper()
+    if tool_name not in ALLOWED_READ_TOOLS:
+        _record_audit(req.case_id, tool_name, "read", "denied_policy", 0.0, list(req.arguments.keys()), f"Tool '{tool_name}' not in read-only allowlist", playbook_id=pb_id, arguments=req.arguments)
+        raise HTTPException(status_code=403, detail=f"Tool '{tool_name}' is not in the read-only allowlist")
+
+    # Playbook-Based Access Control (PBAC) enforcement
+    is_operator_console = req.case_id == "gateway-ui" and pb_id == "OPERATOR"
+    if not is_operator_console:
+        if ENFORCE_PLAYBOOK_POLICY and not pb_id:
+            detail = "Access denied: playbook_id is required by Tool Vault Gateway policy"
+            _record_audit(req.case_id, tool_name, "read", "denied_policy", 0.0, list(req.arguments.keys()), detail, playbook_id="", arguments=req.arguments)
+            raise HTTPException(status_code=403, detail=detail)
+        if pb_id:
+            allowed_for_pb = PLAYBOOK_TOOL_POLICY.get(pb_id)
+            if allowed_for_pb is None:
+                detail = f"Access denied: unknown playbook '{pb_id}'"
+                _record_audit(req.case_id, tool_name, "read", "denied_policy", 0.0, list(req.arguments.keys()), detail, playbook_id=pb_id, arguments=req.arguments)
+                raise HTTPException(status_code=403, detail=detail)
+            if tool_name not in allowed_for_pb:
+                detail = f"Access denied: tool '{tool_name}' is not allowed under playbook {pb_id}"
+                _record_audit(req.case_id, tool_name, "read", "denied_policy", 0.0, list(req.arguments.keys()), detail, playbook_id=pb_id, arguments=req.arguments)
+                raise HTTPException(status_code=403, detail=detail)
+
+    _consume_case_quota(req.case_id)
+    call_id = uuid.uuid4().hex[:10]
+    t0 = time.perf_counter()
+    with AUDIT_LOCK:
+        IN_FLIGHT[call_id] = {
+            "call_id": call_id,
+            "case_id": req.case_id,
+            "playbook_id": pb_id,
+            "tool": tool_name,
+            "category": _tool_category(tool_name),
+            "lane": "read",
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "args_keys": list(req.arguments.keys()),
+        }
+    try:
+        if tool_name == "siem.search_events":
+            result = await _tool_siem_search(req.arguments)
+        elif tool_name == "siem.get_process_tree":
+            result = await _tool_process_tree(req.arguments)
+        elif tool_name == "siem.get_process_prevalence":
+            result = await _tool_process_prevalence(req.arguments)
+        elif tool_name == "siem.get_host_timeline":
+            result = await _tool_host_timeline(req.arguments)
+        elif tool_name == "siem.correlate_user_email":
+            result = await _tool_correlate_user_email(req.arguments)
+        elif tool_name == "cmd.analyze_commandline":
+            result = analyze_commandline(
+                command_line=str(req.arguments.get("command_line") or ""),
+                process_name=str(req.arguments.get("process_name") or ""),
+                parent_process=str(req.arguments.get("parent_process") or ""),
+            )
+        elif tool_name == "phish.analyze_payload":
+            result = await _tool_phish_analyze(req.arguments)
+        elif tool_name == "vt.lookup_ioc":
+            result = await _tool_vt_lookup(req.arguments)
+        else:
+            raise HTTPException(status_code=404, detail="Unknown tool")
+        elapsed = (time.perf_counter() - t0) * 1000
+        status = str(result.get("status", "ok"))
+        _record_audit(
+            req.case_id, tool_name, "read", status, elapsed, list(req.arguments.keys()),
+            playbook_id=pb_id,
+            arguments=req.arguments,
+            result_summary=_summarize_result(tool_name, result),
+            result_snapshot=result,
+        )
+        return {"tool": tool_name, "playbook_id": pb_id, "status": status, "duration_ms": round(elapsed, 1), "result": result}
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        elapsed = (time.perf_counter() - t0) * 1000
+        detail = f"{type(exc).__name__}: {str(exc)[:200]}"
+        _record_audit(
+            req.case_id, tool_name, "read", "error", elapsed, list(req.arguments.keys()), detail,
+            playbook_id=pb_id,
+            arguments=req.arguments,
+            result_summary=detail,
+            result_snapshot={"status": "error", "error": detail},
+        )
+        return {"tool": tool_name, "playbook_id": pb_id, "status": "error", "duration_ms": round(elapsed, 1), "result": {"status": "error", "error": detail}}
+    finally:
+        with AUDIT_LOCK:
+            IN_FLIGHT.pop(call_id, None)
+
+
+@app.post("/writeback/splunk/tune", dependencies=[Depends(require_write_token)])
+async def writeback_tune(req: WritebackTuneRequest):
+    if not SPLUNK_BASE_URL:
+        raise HTTPException(status_code=503, detail="SPLUNK_BASE_URL is not configured in gateway")
+    t0 = time.perf_counter()
+    path = f"/api/rules/{quote(req.rule_name, safe='')}/tune"
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False, trust_env=False) as client:
+            resp = await client.post(
+                f"{SPLUNK_BASE_URL}{path}",
+                headers=_splunk_headers(),
+                json={
+                    "decision": req.decision,
+                    "case_id": req.case_id,
+                    "reviewer": req.reviewer,
+                    "analyst_notes": req.analyst_notes,
+                    "proposed_condition": req.proposed_condition,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        _record_audit(
+            req.case_id, "writeback.splunk.tune", "write", "ok", (time.perf_counter() - t0) * 1000,
+            ["rule_name", "decision", "reviewer"],
+            arguments={"rule_name": req.rule_name, "decision": req.decision, "reviewer": req.reviewer, "proposed_condition": req.proposed_condition},
+            result_summary=f"{req.rule_name} -> {data.get('status', 'ok')}",
+            result_snapshot=data,
+        )
+        return data
+    except (httpx.HTTPError, ValueError) as exc:
+        detail = f"{type(exc).__name__}: {str(exc)[:200]}"
+        _record_audit(req.case_id, "writeback.splunk.tune", "write", "error", (time.perf_counter() - t0) * 1000, ["rule_name"], detail)
+        raise HTTPException(status_code=502, detail=f"Splunk write-back failed: {detail}") from exc
+
+
+@app.post("/writeback/splunk/close-alert", dependencies=[Depends(require_write_token)])
+async def writeback_close_alert(req: WritebackCloseAlertRequest):
+    if not SPLUNK_BASE_URL:
+        raise HTTPException(status_code=503, detail="SPLUNK_BASE_URL is not configured in gateway")
+    t0 = time.perf_counter()
+    path = f"/api/alerts/{quote(req.alert_id, safe='')}/close"
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False, trust_env=False) as client:
+            resp = await client.post(
+                f"{SPLUNK_BASE_URL}{path}",
+                headers=_splunk_headers(),
+                json={
+                    "decision": req.decision,
+                    "status": req.status,
+                    "case_id": req.case_id,
+                    "reviewer": req.reviewer,
+                    "analyst_notes": req.analyst_notes,
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        _record_audit(
+            req.case_id, "writeback.splunk.close_alert", "write", "ok", (time.perf_counter() - t0) * 1000,
+            ["alert_id", "status", "reviewer"],
+            arguments={"alert_id": req.alert_id, "status": req.status, "reviewer": req.reviewer},
+            result_summary=f"{req.alert_id[:8]}… -> {data.get('status', req.status)}",
+            result_snapshot=data,
+        )
+        return data
+    except (httpx.HTTPError, ValueError) as exc:
+        detail = f"{type(exc).__name__}: {str(exc)[:200]}"
+        _record_audit(req.case_id, "writeback.splunk.close_alert", "write", "error", (time.perf_counter() - t0) * 1000, ["alert_id"], detail)
+        raise HTTPException(status_code=502, detail=f"Splunk alert close failed: {detail}") from exc
+
+
+@app.post("/writeback/splunk/sync-open-alerts", dependencies=[Depends(require_read_token)])
+async def sync_open_alerts(include_forwarded: bool = True):
+    if not SPLUNK_BASE_URL:
+        return {"status": "not_configured", "forwarded_count": 0, "failed_count": 0}
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False, trust_env=False) as client:
+            resp = await client.post(
+                f"{SPLUNK_BASE_URL}/api/forward-open-alerts",
+                params={"include_forwarded": "true" if include_forwarded else "false"},
+                headers=_splunk_headers(),
+            )
+            resp.raise_for_status()
+            return resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"SIEM sync failed: {type(exc).__name__}") from exc
+
+
+@app.get("/api/phish/stats", dependencies=[Depends(require_read_token)])
+async def phish_stats_proxy():
+    if not PHISHTOOL_URL:
+        return {"status": "not_configured"}
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False, trust_env=False) as client:
+            resp = await client.get(f"{PHISHTOOL_URL}/queue/stats", headers=_phishtool_headers())
+            resp.raise_for_status()
+            return resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"PhishTool stats unavailable: {type(exc).__name__}") from exc
+
+
+@app.get("/api/phish/history", dependencies=[Depends(require_read_token)])
+async def phish_history_proxy(limit: int = 50):
+    if not PHISHTOOL_URL:
+        return {"status": "not_configured", "jobs": []}
+    bounded = max(1, min(100, limit))
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False, trust_env=False) as client:
+            resp = await client.get(f"{PHISHTOOL_URL}/queue/history", params={"limit": str(bounded)}, headers=_phishtool_headers())
+            resp.raise_for_status()
+            return resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"PhishTool history unavailable: {type(exc).__name__}") from exc
+
+
+@app.get("/api/phish/result/{job_id}", dependencies=[Depends(require_read_token)])
+async def phish_result_proxy(job_id: str):
+    if not PHISHTOOL_URL:
+        raise HTTPException(status_code=503, detail="PHISHTOOL_URL is not configured")
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False, trust_env=False) as client:
+            resp = await client.get(f"{PHISHTOOL_URL}/queue/result/{quote(job_id, safe='')}", headers=_phishtool_headers())
+            resp.raise_for_status()
+            return resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"PhishTool result unavailable: {type(exc).__name__}") from exc
+
+
+@app.post("/api/phish/submit", dependencies=[Depends(require_read_token)])
+async def phish_submit_proxy(payload: dict[str, Any]):
+    if not PHISHTOOL_URL:
+        raise HTTPException(status_code=503, detail="PHISHTOOL_URL is not configured")
+    t0 = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=12.0, follow_redirects=False, trust_env=False) as client:
+            resp = await client.post(f"{PHISHTOOL_URL}/queue/submit", json=payload, headers=_phishtool_headers())
+            resp.raise_for_status()
+            data = resp.json()
+        _record_audit(
+            "gateway-ui", "phish.submit", "read", "queued", (time.perf_counter() - t0) * 1000,
+            list(payload.keys()),
+            result_summary=f"queued job {data.get('job_id', '')}",
+            result_snapshot=data,
+        )
+        return data
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"PhishTool submit failed: {type(exc).__name__}") from exc
+
+
+@app.get("/api/overview", dependencies=[Depends(require_read_token)])
+async def gateway_overview():
+    h = await health()
+    phish_stats: dict[str, Any] = {}
+    if PHISHTOOL_URL:
+        try:
+            async with httpx.AsyncClient(timeout=2.5, follow_redirects=False, trust_env=False) as client:
+                r = await client.get(f"{PHISHTOOL_URL}/queue/stats", headers=_phishtool_headers())
+                if r.status_code == 200:
+                    phish_stats = r.json()
+        except Exception:
+            phish_stats = {}
+
+    with AUDIT_LOCK:
+        logs = list(AUDIT_LOG)
+        in_flight = list(IN_FLIGHT.values())
+
+    by_tool: dict[str, dict[str, Any]] = {}
+    read_ct = write_ct = err_ct = 0
+    for entry in logs:
+        if entry["lane"] == "read":
+            read_ct += 1
+        else:
+            write_ct += 1
+        if entry["status"] in {"error", "timeout"}:
+            err_ct += 1
+        t = entry["tool"]
+        b = by_tool.setdefault(t, {"calls": 0, "errors": 0, "total_ms": 0.0})
+        b["calls"] += 1
+        if entry["status"] in {"error", "timeout"}:
+            b["errors"] += 1
+        b["total_ms"] += float(entry.get("duration_ms") or 0.0)
+
+    tools_enriched = []
+    for item in READ_ONLY_TOOL_CATALOG:
+        st = by_tool.get(item["name"], {"calls": 0, "errors": 0, "total_ms": 0.0})
+        backend_info = (h.get("backends") or {}).get(item.get("backend", ""), {"status": "CONNECTED"})
+        tools_enriched.append(
+            {
+                **item,
+                "backend_status": backend_info.get("status", "UNKNOWN"),
+                "allowed_playbooks": sorted(pb for pb, tools in PLAYBOOK_TOOL_POLICY.items() if item["name"] in tools),
+                "stats": {
+                    "calls": st["calls"],
+                    "errors": st["errors"],
+                    "avg_ms": round(st["total_ms"] / st["calls"], 1) if st["calls"] else None,
+                },
+            }
+        )
+
+    return {
+        "health": h,
+        "tools": tools_enriched,
+        "in_flight": in_flight,
+        "audit_summary": {
+            "total": len(logs),
+            "read_count": read_ct,
+            "write_count": write_ct,
+            "error_count": err_ct,
+        },
+        "phish_stats": phish_stats,
+    }
+
+
+@app.get("/", response_class=HTMLResponse)
+def gateway_console():
+    return r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#121212"><title>Tool Vault Gateway | SOC Console</title><style>
+:root{color-scheme:dark;--rail:#0a0a0a;--bg:#121212;--surface:#1b1b1b;--soft:#161616;--hover:#262626;--line:#2c2c2c;--line-2:#3d3d3d;--text:#efefef;--text-2:#c4c4c4;--muted:#929292;--faint:#6c6c6c;--red:#d71920;--blue:#2c6de6;--link:#5c9ce6;--green:#22c55e;--amber:#f59e0b;--radius:3px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-left:48px;min-width:320px}button,input,select,textarea{font:inherit;color:inherit}a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+.rail{position:fixed;left:0;top:0;bottom:0;width:48px;background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;z-index:20}.rail-logo{width:48px;height:48px;display:grid;place-items:center;border-bottom:1px solid var(--line);cursor:pointer}.brand-dot{width:22px;height:22px;border-radius:50%;background:var(--red);display:grid;place-items:center;position:relative}.brand-dot::after{content:"";width:10px;height:10px;border:2px solid #fff;border-left-color:transparent;border-bottom-color:transparent;border-radius:50%;transform:rotate(45deg)}
+.rail-btn{width:48px;height:42px;display:grid;place-items:center;background:transparent;border:0;border-left:2px solid transparent;color:var(--muted);cursor:pointer}.rail-btn:hover{background:#1a1a1a;color:var(--text)}.rail-btn.active{background:#242424;color:var(--text);border-left-color:var(--red)}.rail-btn svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.topbar{height:48px;position:sticky;top:0;z-index:15;background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 18px;gap:12px}.brand{display:flex;align-items:center;gap:10px}.brand-title{font-size:16px;font-weight:500}.brand-sub{color:var(--muted);font-size:13px;padding-left:10px;border-left:1px solid var(--line-2)}.top-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tabbar{height:40px;position:sticky;top:48px;z-index:12;background:var(--surface);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 18px;gap:10px;overflow-x:auto}.tabs{display:flex;gap:4px;height:100%}.tab-btn{height:100%;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:0 13px;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.tab-btn:hover{color:var(--text)}.tab-btn.active{color:var(--text);border-bottom-color:var(--red)}
+.pill{font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:#262626;color:var(--text-2)}.pill.blue{background:#15253d;color:#93c5fd;border:1px solid #284c82}.pill.zero{display:none}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid var(--line-2);border-radius:2px;font-size:10.5px;font-weight:600;background:#161616;color:var(--muted);white-space:nowrap}.chip.ok{border-color:#245436;background:#132b1c;color:#86efac}.chip.blue{border-color:#284c82;background:#15253d;color:#93c5fd}.chip.amber{border-color:#5c4616;background:#2e240e;color:#fcd34d}.chip.red{border-color:#632428;background:#331618;color:#fca5a5}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor}.dot.pulse{animation:pulse 1.2s ease-in-out infinite}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+main{max-width:1620px;margin:0 auto;padding:16px 20px 44px}.hidden{display:none!important}
+.kpi-strip{display:flex;gap:24px;flex-wrap:wrap;padding-bottom:14px;margin-bottom:14px;border-bottom:1px solid var(--line)}.kpi{display:flex;align-items:baseline;gap:8px}.kpi span{color:var(--muted);font-size:12px}.kpi strong{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}.kpi.blue strong{color:var(--link)}.kpi.green strong{color:var(--green)}.kpi.amber strong{color:var(--amber)}.kpi.red strong{color:#ff8a8a}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:14px;overflow:hidden}.panel-head{padding:11px 16px;border-bottom:1px solid var(--line);background:#171717;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.panel-head h2{margin:0;font-size:13.5px;font-weight:600}.panel-head p{margin:2px 0 0;color:var(--muted);font-size:11.5px}.panel-body{padding:14px 16px}
+.btn{height:30px;padding:0 12px;border:1px solid var(--line-2);border-radius:var(--radius);background:#1f1f1f;color:var(--text);font-size:12px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px}.btn:hover:not(:disabled){background:#2c2c2c}.btn-primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn-primary:hover:not(:disabled){background:#3b7cf0}.btn-sm{height:26px;padding:0 9px;font-size:11px}.btn:disabled{opacity:.5;cursor:wait}
+.ctrl{background:var(--soft);border:1px solid var(--line-2);border-radius:var(--radius);color:var(--text);font-size:12px;padding:6px 9px;outline:none}.ctrl:focus{border-color:var(--link)}input.ctrl,select.ctrl{height:30px}textarea.ctrl{width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}
+.filter-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}.table-wrap{overflow:auto}.data-table{width:100%;border-collapse:collapse;white-space:nowrap}.data-table th{padding:9px 12px;border-bottom:1px solid var(--line);background:#161616;color:var(--muted);font-size:11.5px;font-weight:500;text-align:left}.data-table td{padding:9px 12px;border-bottom:1px solid #242424;color:var(--text-2);font-size:12px;vertical-align:top}.data-table tbody tr:hover{background:var(--hover)}.data-table tbody tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}.wrap-cell{white-space:normal;max-width:340px;word-break:break-word}.empty{text-align:center;padding:28px!important;color:var(--muted)!important}
+pre{margin:6px 0;padding:10px;background:#0e0e0e;border:1px solid var(--line);border-radius:var(--radius);font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#d0d0d0;white-space:pre-wrap;word-break:break-word;max-height:300px;overflow:auto}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.tool-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:14px}.tool-card{background:var(--soft);border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:var(--radius);padding:13px 14px}.tool-card h3{margin:0;font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.muted{color:var(--muted);font-size:11.5px}label.fld{display:block;color:var(--muted);font-size:11.5px;margin-bottom:8px}label.fld>input,label.fld>select,label.fld>textarea{width:100%;margin-top:4px}
+@media(max-width:960px){.grid-2,.tool-grid{grid-template-columns:1fr}}@media(max-width:620px){body{padding-left:0}.rail{display:none}}
+</style></head><body>
+<aside class="rail" aria-label="Gateway navigation">
+  <div class="rail-logo" onclick="switchTab('overview')" title="Tool Vault Gateway"><div class="brand-dot"></div></div>
+  <button class="rail-btn active" data-rail="overview" title="Overview &amp; AI Requests" onclick="switchTab('overview')"><svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></button>
+  <button class="rail-btn" data-rail="registry" title="Tool Registry" onclick="switchTab('registry')"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg></button>
+  <button class="rail-btn" data-rail="siem" title="SIEM Query Tool" onclick="switchTab('siem')"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></button>
+  <button class="rail-btn" data-rail="phish" title="PhishTool" onclick="switchTab('phish')"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg></button>
+  <button class="rail-btn" data-rail="cmd" title="CMD Analyzer" onclick="switchTab('cmd')"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></button>
+  <button class="rail-btn" data-rail="vt" title="VirusTotal" onclick="switchTab('vt')"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="3"/></svg></button>
+</aside>
+
+<header class="topbar">
+  <div class="brand"><span class="brand-title">Tool Vault Gateway</span><span class="brand-sub" id="breadcrumb">Overview &amp; AI Requests</span></div>
+  <div class="top-right">
+    <span id="liveChip" class="chip ok"><i class="dot pulse"></i><span>Live 3s</span></span>
+    <span id="siemChip" class="chip">SIEM —</span>
+    <span id="phishChip" class="chip">PhishTool —</span>
+    <span id="vtChip" class="chip">VT —</span>
+    <span id="pbacChip" class="chip blue">PBAC —</span>
+    <input id="readToken" class="ctrl" type="password" style="width:165px;height:28px;font-size:11px;" placeholder="Read token (optional)" />
+    <a class="btn btn-sm" href="/docs">API docs</a>
+  </div>
+</header>
+
+<div class="tabbar">
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="overview" onclick="switchTab('overview')">Overview &amp; AI Requests <span id="inFlightPill" class="pill blue zero">0</span></button>
+    <button class="tab-btn" data-tab="registry" onclick="switchTab('registry')">Tool Registry <span id="toolCountPill" class="pill">0</span></button>
+    <button class="tab-btn" data-tab="siem" onclick="switchTab('siem')">SIEM Query Tool</button>
+    <button class="tab-btn" data-tab="phish" onclick="switchTab('phish')">PhishTool <span id="phishQueuePill" class="pill zero">0</span></button>
+    <button class="tab-btn" data-tab="cmd" onclick="switchTab('cmd')">CMD Analyzer</button>
+    <button class="tab-btn" data-tab="vt" onclick="switchTab('vt')">VirusTotal</button>
+  </div>
+  <button class="btn btn-sm" onclick="refreshAll()">Refresh</button>
+</div>
+
+<main>
+  <div class="kpi-strip">
+    <div class="kpi blue"><span>Registered tools</span><strong id="kTools">—</strong></div>
+    <div class="kpi blue"><span>In-flight</span><strong id="kFlight">0</strong></div>
+    <div class="kpi"><span>Total AI calls</span><strong id="kTotal">0</strong></div>
+    <div class="kpi green"><span>Read calls</span><strong id="kRead">0</strong></div>
+    <div class="kpi amber"><span>Write-back calls</span><strong id="kWrite">0</strong></div>
+    <div class="kpi red"><span>Errors</span><strong id="kErr">0</strong></div>
+    <div class="kpi"><span>PhishTool queued</span><strong id="kPhishQ">0</strong></div>
+  </div>
+  <div id="errBanner" class="muted" style="color:#fca5a5;margin-bottom:8px;"></div>
+
+  <!-- TAB 1: OVERVIEW & AI REQUESTS -->
+  <div id="tab-overview">
+    <section class="panel">
+      <div class="panel-head"><div><h2>Live in-flight queue</h2><p>Active tool calls currently executing on behalf of the AI triage agent.</p></div></div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Call ID</th><th>Case ID</th><th>Tool</th><th>Category</th><th>Lane</th><th>Started</th></tr></thead><tbody id="inFlightBody"><tr><td class="empty" colspan="6">No active in-flight calls.</td></tr></tbody></table></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><div><h2>All AI request &amp; write-back history</h2><p>Unified audit log across SIEM queries, CMD analyzer, PhishTool, and HITL-gated write-backs.</p></div><a class="btn btn-sm" href="/audit">JSON API</a></div>
+      <div class="panel-body" style="padding-bottom:8px;">
+        <div class="filter-bar">
+          <select id="fLane" class="ctrl" onchange="renderAudit()"><option value="all">Lane: All</option><option value="read">Lane: Read</option><option value="write">Lane: Write</option></select>
+          <select id="fCat" class="ctrl" onchange="renderAudit()"><option value="all">Category: All</option><option value="SIEM">SIEM</option><option value="CMD Analyzer">CMD Analyzer</option><option value="PhishTool">PhishTool</option><option value="Threat Intel">Threat Intel (VT)</option></select>
+          <select id="fStatus" class="ctrl" onchange="renderAudit()"><option value="all">Status: All</option><option value="ok">OK</option><option value="error">Error / Timeout</option></select>
+          <input id="fSearch" class="ctrl" type="search" style="min-width:220px;" placeholder="Search case ID, tool, summary…" oninput="renderAudit()" />
+        </div>
+      </div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Case ID</th><th>Playbook</th><th>Tool</th><th>Lane</th><th>Status</th><th>Duration</th><th>Summary</th><th>Payload</th></tr></thead><tbody id="auditBody"><tr><td class="empty" colspan="9">No requests recorded yet.</td></tr></tbody></table></div>
+    </section>
+  </div>
+
+  <!-- TAB 2: TOOL REGISTRY (auto-populated from /api/overview) -->
+  <div id="tab-registry" class="hidden">
+    <section class="panel">
+      <div class="panel-head"><div><h2>Registered read-only tools</h2><p>Dynamically loaded from the gateway catalog—any new or updated tool appears here automatically. Write-back tools are isolated on the gated write lane.</p></div><a class="btn btn-sm" href="/tools">JSON API</a></div>
+      <div id="toolGrid" class="tool-grid"><div class="muted">Loading tools…</div></div>
+    </section>
+  </div>
+
+  <!-- TAB 3: SIEM QUERY TOOL -->
+  <div id="tab-siem" class="hidden">
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Run SIEM query tool</h2><p>Executes parameterized, read-only SIEM queries through the gateway (audited).</p></div></div>
+        <div class="panel-body">
+          <label class="fld">Tool
+            <select id="siemToolSel" class="ctrl" onchange="updateSiemPlaceholder()">
+              <option value="siem.search_events">siem.search_events</option>
+              <option value="siem.get_process_tree">siem.get_process_tree</option>
+              <option value="siem.get_process_prevalence">siem.get_process_prevalence</option>
+              <option value="siem.get_host_timeline">siem.get_host_timeline</option>
+              <option value="siem.correlate_user_email">siem.correlate_user_email</option>
+            </select>
+          </label>
+          <label class="fld">Arguments (JSON)<textarea id="siemArgs" class="ctrl" rows="5"></textarea></label>
+          <button class="btn btn-primary" onclick="runSiemTool()">Run query</button>
+          <pre id="siemOut" class="hidden"></pre>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>SIEM query &amp; write-back activity</h2><p>All AI agent and operator SIEM calls.</p></div></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Case</th><th>Tool</th><th>Status</th><th>Duration</th><th>Summary</th><th>Details</th></tr></thead><tbody id="siemAuditBody"><tr><td class="empty" colspan="7">No SIEM calls yet.</td></tr></tbody></table></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- TAB 4: PHISHTOOL -->
+  <div id="tab-phish" class="hidden">
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Submit to PhishTool queue</h2><p>Upload a <code>.eml</code> file or paste JSON email data. Routed through the gateway using vaulted credentials.</p></div><span id="phishWorkerChip" class="chip">Worker —</span></div>
+        <div class="panel-body">
+          <div class="kpi-strip" style="margin-bottom:12px;">
+            <div class="kpi"><span>Queued</span><strong id="pQueued">0</strong></div>
+            <div class="kpi blue"><span>Processing</span><strong id="pProc">0</strong></div>
+            <div class="kpi green"><span>Completed</span><strong id="pComp">0</strong></div>
+            <div class="kpi red"><span>Failed</span><strong id="pFail">0</strong></div>
+          </div>
+          <label class="fld">Upload .eml file<input id="emlFile" class="ctrl" type="file" accept=".eml" style="padding-top:4px;" /></label>
+          <label class="fld">Or email JSON payload<textarea id="phishJson" class="ctrl" rows="4">{"from":"invoice@sender.invalid","subject":"Invoice check","body_text":"Please review https://sender.invalid/login"}</textarea></label>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn btn-primary" onclick="submitPhish()">Submit to queue</button>
+            <span id="phishFeedback" class="muted"></span>
+          </div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>PhishTool queue &amp; history</h2><p>Click any job to inspect its full deterministic report.</p></div><button class="btn btn-sm" onclick="loadPhish()">Refresh</button></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Risk</th><th>Submitted</th></tr></thead><tbody id="phishBody"><tr><td class="empty" colspan="5">Loading…</td></tr></tbody></table></div>
+      </section>
+    </div>
+    <section class="panel hidden" id="phishReportPanel">
+      <div class="panel-head"><div><h2 id="phishReportTitle">PhishTool Report</h2></div><button class="btn btn-sm" onclick="document.getElementById('phishReportPanel').classList.add('hidden')">Close</button></div>
+      <div class="panel-body"><pre id="phishReportPre"></pre></div>
+    </section>
+  </div>
+
+  <!-- TAB 5: CMD ANALYZER -->
+  <div id="tab-cmd" class="hidden">
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><div><h2>Test command-line analyzer</h2><p>Deterministic Base64 decoding, LOLBin detection, and IOC extraction (never executes commands).</p></div></div>
+        <div class="panel-body">
+          <label class="fld">Parent process<input id="cmdParent" class="ctrl" value="winword.exe" /></label>
+          <label class="fld">Process name<input id="cmdProc" class="ctrl" value="powershell.exe" /></label>
+          <label class="fld">Command line<textarea id="cmdLine" class="ctrl" rows="3">powershell.exe -NoP -W Hidden -Enc SQBFAFgA</textarea></label>
+          <button class="btn btn-primary" onclick="runCmdTool()">Analyze</button>
+          <pre id="cmdOut" class="hidden"></pre>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>Recent CMD analyzer calls</h2><p>All command-line analyses invoked by the AI agent or operators.</p></div></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Case</th><th>Status</th><th>Duration</th><th>Summary</th><th>Details</th></tr></thead><tbody id="cmdAuditBody"><tr><td class="empty" colspan="6">No CMD analyzer calls yet.</td></tr></tbody></table></div>
+      </section>
+    </div>
+  </div>
+  <!-- TAB 6: VIRUSTOTAL -->
+  <div id="tab-vt" class="hidden">
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><div><h2>VirusTotal IOC Lookup</h2><p>Query IP, domain, URL, or MD5/SHA1/SHA256 hash. API key is vaulted in the gateway; results are cached 1h; private/<code>.invalid</code> IOCs are skipped.</p></div><span id="vtKeyChip" class="chip">Key —</span></div>
+        <div class="panel-body">
+          <div class="kpi-strip" style="margin-bottom:12px;">
+            <div class="kpi blue"><span>VT calls</span><strong id="vtCalls">0</strong></div>
+            <div class="kpi"><span>Cached entries</span><strong id="vtCached">0</strong></div>
+            <div class="kpi red"><span>Malicious hits</span><strong id="vtMal">0</strong></div>
+          </div>
+          <label class="fld">IOC (IP, domain, URL, or file hash)<input id="vtIoc" class="ctrl" placeholder="e.g. 8.8.8.8, example.org, or SHA256 hash" /></label>
+          <label class="fld">Type
+            <select id="vtType" class="ctrl">
+              <option value="auto" selected>Auto-detect</option>
+              <option value="ip">IP address</option>
+              <option value="domain">Domain</option>
+              <option value="url">URL</option>
+              <option value="hash">File hash (MD5/SHA1/SHA256)</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" onclick="runVtTool()">Lookup in VirusTotal</button>
+          <pre id="vtOut" class="hidden"></pre>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><div><h2>VirusTotal lookup history</h2><p>All AI agent and operator VirusTotal requests.</p></div></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Time</th><th>Case</th><th>Playbook</th><th>Status</th><th>Duration</th><th>Summary</th><th>Details</th></tr></thead><tbody id="vtAuditBody"><tr><td class="empty" colspan="7">No VirusTotal lookups yet.</td></tr></tbody></table></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+let currentTab='overview',auditCache=[],overviewCache=null;
+const SIEM_SAMPLES={
+  'siem.search_events':'{"host":"win-wkst-14","since_hours":168,"limit":10}',
+  'siem.get_process_tree':'{"host":"win-wkst-14","process_name":"powershell.exe","parent_process":"winword.exe","since_hours":24}',
+  'siem.get_process_prevalence':'{"process_name":"powershell.exe","parent_process":"winword.exe","host":"win-wkst-14","since_hours":720}',
+  'siem.get_host_timeline':'{"host":"win-wkst-14","since_hours":24,"limit":15}',
+  'siem.correlate_user_email':'{"user":"CORP\\\\river","since_hours":48}'
+};
+function updateSiemPlaceholder(){document.getElementById('siemArgs').value=SIEM_SAMPLES[document.getElementById('siemToolSel').value]||'{}';}
+updateSiemPlaceholder();
+
+function hdrs(ct){const h={};if(ct)h['Content-Type']=ct;const t=document.getElementById('readToken').value.trim();if(t)h.Authorization='Bearer '+t;return h;}
+async function api(url,opts={}){const r=await fetch(url,{...opts,headers:{...hdrs(opts.ct),...(opts.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||`HTTP ${r.status}`);return d;}
+function esc(s){return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function fmtTime(v){if(!v)return'—';const d=new Date(v);return Number.isNaN(d.getTime())?v:d.toLocaleTimeString();}
+function stChip(st){const s=String(st||'');if(s==='ok'||s==='completed'||s==='CONNECTED')return`<span class="chip ok">${esc(s)}</span>`;if(s==='error'||s==='failed'||s==='DISCONNECTED'||s==='denied_policy')return`<span class="chip red">${esc(s==='denied_policy'?'DENIED (PBAC)':s)}</span>`;return`<span class="chip amber">${esc(s)}</span>`;}
+
+function switchTab(tab){
+  if(!['overview','registry','siem','phish','cmd','vt'].includes(tab))tab='overview';
+  currentTab=tab;
+  for(const t of ['overview','registry','siem','phish','cmd','vt'])document.getElementById('tab-'+t).classList.toggle('hidden',t!==tab);
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  document.querySelectorAll('.rail-btn').forEach(b=>b.classList.toggle('active',b.dataset.rail===tab));
+  const titles={overview:'Overview & AI Requests',registry:'Tool Registry',siem:'SIEM Query Tool',phish:'PhishTool',cmd:'CMD Analyzer',vt:'VirusTotal'};
+  document.getElementById('breadcrumb').textContent=titles[tab];
+  if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
+  if(tab==='phish')loadPhish();
+}
+
+function renderAudit(){
+  const lane=document.getElementById('fLane').value,cat=document.getElementById('fCat').value,st=document.getElementById('fStatus').value,q=document.getElementById('fSearch').value.trim().toLowerCase();
+  const rows=auditCache.filter(a=>{
+    if(lane!=='all'&&a.lane!==lane)return false;
+    if(cat!=='all'&&a.category!==cat)return false;
+    if(st==='ok'&&a.status!=='ok')return false;
+    if(st==='error'&&!['error','timeout'].includes(a.status))return false;
+    if(q&&![a.case_id,a.tool,a.summary,a.category].join(' ').toLowerCase().includes(q))return false;
+    return true;
+  });
+  const body=document.getElementById('auditBody');
+  body.innerHTML=rows.length?rows.map(a=>`
+    <tr>
+      <td class="mono">${esc(fmtTime(a.timestamp))}</td>
+      <td class="mono" style="color:var(--link);">${esc(a.case_id)}</td>
+      <td class="mono">${a.playbook_id?`<span class="chip blue">${esc(a.playbook_id)}</span>`:'—'}</td>
+      <td class="mono">${esc(a.tool)}</td>
+      <td><span class="chip ${a.lane==='write'?'red':'blue'}">${esc(a.lane.toUpperCase())}</span></td>
+      <td>${stChip(a.status)}</td>
+      <td class="mono">${esc(a.duration_ms)} ms</td>
+      <td class="wrap-cell">${esc(a.summary||a.detail||'—')}</td>
+      <td><details><summary style="color:var(--link);cursor:pointer;">JSON</summary><pre>${esc(JSON.stringify({arguments:a.arguments,result:a.result},null,2))}</pre></details></td>
+    </tr>`).join(''):'<tr><td class="empty" colspan="9">No matching requests.</td></tr>';
+
+  const siemRows=auditCache.filter(a=>a.category==='SIEM').slice(0,40);
+  document.getElementById('siemAuditBody').innerHTML=siemRows.length?siemRows.map(a=>`
+    <tr><td class="mono">${esc(fmtTime(a.timestamp))}</td><td class="mono" style="color:var(--link);">${esc(a.case_id)}</td><td class="mono">${esc(a.tool)}</td><td>${stChip(a.status)}</td><td class="mono">${esc(a.duration_ms)} ms</td><td class="wrap-cell">${esc(a.summary)}</td><td><details><summary style="color:var(--link);cursor:pointer;">JSON</summary><pre>${esc(JSON.stringify({arguments:a.arguments,result:a.result},null,2))}</pre></details></td></tr>`).join(''):'<tr><td class="empty" colspan="7">No SIEM calls yet.</td></tr>';
+
+  const cmdRows=auditCache.filter(a=>a.category==='CMD Analyzer').slice(0,40);
+  document.getElementById('cmdAuditBody').innerHTML=cmdRows.length?cmdRows.map(a=>`
+    <tr><td class="mono">${esc(fmtTime(a.timestamp))}</td><td class="mono" style="color:var(--link);">${esc(a.case_id)}</td><td>${stChip(a.status)}</td><td class="mono">${esc(a.duration_ms)} ms</td><td class="wrap-cell">${esc(a.summary)}</td><td><details><summary style="color:var(--link);cursor:pointer;">JSON</summary><pre>${esc(JSON.stringify({arguments:a.arguments,result:a.result},null,2))}</pre></details></td></tr>`).join(''):'<tr><td class="empty" colspan="6">No CMD analyzer calls yet.</td></tr>';
+
+  const vtRows=auditCache.filter(a=>a.tool==='vt.lookup_ioc').slice(0,40);
+  document.getElementById('vtCalls').textContent=vtRows.length;
+  document.getElementById('vtMal').textContent=vtRows.filter(a=>a.result?.verdict==='MALICIOUS').length;
+  document.getElementById('vtAuditBody').innerHTML=vtRows.length?vtRows.map(a=>`
+    <tr><td class="mono">${esc(fmtTime(a.timestamp))}</td><td class="mono" style="color:var(--link);">${esc(a.case_id)}</td><td class="mono">${a.playbook_id?`<span class="chip blue">${esc(a.playbook_id)}</span>`:'—'}</td><td>${stChip(a.status)}</td><td class="mono">${esc(a.duration_ms)} ms</td><td class="wrap-cell">${esc(a.summary)}</td><td><details><summary style="color:var(--link);cursor:pointer;">JSON</summary><pre>${esc(JSON.stringify({arguments:a.arguments,result:a.result},null,2))}</pre></details></td></tr>`).join(''):'<tr><td class="empty" colspan="7">No VirusTotal lookups yet.</td></tr>';
+}
+
+function renderRegistry(tools){
+  const grid=document.getElementById('toolGrid');
+  grid.innerHTML=tools.map(t=>`
+    <article class="tool-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <h3>${esc(t.name)}</h3>
+        <div style="display:flex;gap:5px;"><span class="chip blue">${esc(t.category||'Tool')}</span>${stChip(t.backend_status)}</div>
+      </div>
+      <p class="muted" style="margin:6px 0 8px;">${esc(t.description)}</p>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;align-items:center;"><span class="muted">Allowed playbooks:</span>${(t.allowed_playbooks||[]).map(p=>`<span class="chip blue mono">${esc(p)}</span>`).join('')||'<span class="muted">None</span>'}</div>
+      <div class="muted mono" style="margin-bottom:6px;">Calls: ${t.stats.calls} · Errors: ${t.stats.errors} · Avg: ${t.stats.avg_ms!=null?t.stats.avg_ms+' ms':'—'}</div>
+      <details><summary style="color:var(--link);cursor:pointer;font-size:11.5px;">Parameters schema</summary><pre>${esc(JSON.stringify(t.parameters,null,2))}</pre></details>
+    </article>`).join('');
+}
+
+async function refreshAll(){
+  try{
+    const [ov,aud]=await Promise.all([api('/api/overview'),api('/audit?limit=150')]);
+    overviewCache=ov;auditCache=aud.audit||[];
+    const h=ov.health||{},as=ov.audit_summary||{},ps=ov.phish_stats||{},inf=ov.in_flight||[];
+    document.getElementById('kTools').textContent=(ov.tools||[]).length;
+    document.getElementById('kFlight').textContent=inf.length;
+    document.getElementById('kTotal').textContent=as.total??0;
+    document.getElementById('kRead').textContent=as.read_count??0;
+    document.getElementById('kWrite').textContent=as.write_count??0;
+    document.getElementById('kErr').textContent=as.error_count??0;
+    document.getElementById('kPhishQ').textContent=ps.queued??0;
+    document.getElementById('toolCountPill').textContent=(ov.tools||[]).length;
+    const ip=document.getElementById('inFlightPill');ip.textContent=inf.length;ip.classList.toggle('zero',inf.length===0);
+    const pq=document.getElementById('phishQueuePill');pq.textContent=(ps.queued||0)+(ps.processing||0);pq.classList.toggle('zero',((ps.queued||0)+(ps.processing||0))===0);
+
+    const sc=document.getElementById('siemChip');const ss=h.backends?.siem?.status||'—';sc.textContent='SIEM '+ss;sc.className='chip '+(ss==='CONNECTED'?'ok':'red');
+    const pc=document.getElementById('phishChip');const pst=h.backends?.phishtool?.status||'—';pc.textContent='PhishTool '+pst;pc.className='chip '+(pst==='CONNECTED'?'ok':'red');
+    const vc=document.getElementById('vtChip');const vst=h.backends?.virustotal?.status||'—';vc.textContent='VT '+(vst==='CONNECTED'?'OK':vst);vc.className='chip '+(vst==='CONNECTED'?'ok':'amber');
+    const vk=document.getElementById('vtKeyChip');if(vk){vk.textContent=vst==='CONNECTED'?'API key vaulted (hidden)':'Not configured';vk.className='chip '+(vst==='CONNECTED'?'ok':'amber');}
+    const vcc=document.getElementById('vtCached');if(vcc)vcc.textContent=h.vt_cache_entries??0;
+    const pbc=document.getElementById('pbacChip');if(pbc){pbc.textContent=h.playbook_policy_enforced?'PBAC ENFORCED':'PBAC OPTIONAL';pbc.className='chip '+(h.playbook_policy_enforced?'ok':'amber');}
+
+    document.getElementById('inFlightBody').innerHTML=inf.length?inf.map(x=>`
+      <tr><td class="mono">${esc(x.call_id)}</td><td class="mono" style="color:var(--link);">${esc(x.case_id)}</td><td class="mono">${esc(x.tool)}</td><td>${esc(x.category)}</td><td><span class="chip blue">READ</span></td><td class="mono">${esc(fmtTime(x.started_at))}</td></tr>`).join(''):'<tr><td class="empty" colspan="6">No active in-flight calls.</td></tr>';
+
+    renderAudit();
+    renderRegistry(ov.tools||[]);
+    if(currentTab==='phish')loadPhish();
+    document.getElementById('errBanner').textContent='';
+  }catch(e){document.getElementById('errBanner').textContent='Gateway error: '+e.message;}
+}
+
+async function runSiemTool(){
+  const out=document.getElementById('siemOut');out.classList.remove('hidden');out.textContent='Running…';
+  try{
+    const tool=document.getElementById('siemToolSel').value;
+    const args=JSON.parse(document.getElementById('siemArgs').value||'{}');
+    const res=await api(`/tools/${encodeURIComponent(tool)}/invoke`,{method:'POST',ct:'application/json',body:JSON.stringify({case_id:'gateway-ui',playbook_id:'OPERATOR',arguments:args})});
+    out.textContent=JSON.stringify(res,null,2);
+    refreshAll();
+  }catch(e){out.textContent='Error: '+e.message;}
+}
+
+async function runCmdTool(){
+  const out=document.getElementById('cmdOut');out.classList.remove('hidden');out.textContent='Analyzing…';
+  try{
+    const res=await api('/tools/cmd.analyze_commandline/invoke',{method:'POST',ct:'application/json',body:JSON.stringify({case_id:'gateway-ui',playbook_id:'OPERATOR',arguments:{parent_process:document.getElementById('cmdParent').value,process_name:document.getElementById('cmdProc').value,command_line:document.getElementById('cmdLine').value}})});
+    out.textContent=JSON.stringify(res.result,null,2);
+    refreshAll();
+  }catch(e){out.textContent='Error: '+e.message;}
+}
+
+async function loadPhish(){
+  try{
+    const [st,hist]=await Promise.all([api('/api/phish/stats'),api('/api/phish/history?limit=40')]);
+    document.getElementById('pQueued').textContent=st.queued??0;
+    document.getElementById('pProc').textContent=st.processing??0;
+    document.getElementById('pComp').textContent=st.completed_total??0;
+    document.getElementById('pFail').textContent=st.failed_total??0;
+    const wc=document.getElementById('phishWorkerChip');wc.textContent='Worker: '+(st.worker_status||'—');wc.className='chip '+(st.worker_status==='running'?'ok':'amber');
+    const jobs=hist.jobs||[];
+    document.getElementById('phishBody').innerHTML=jobs.length?jobs.map(j=>`
+      <tr style="cursor:pointer;" onclick="inspectPhishJob('${esc(j.job_id)}')">
+        <td class="mono" style="color:var(--link);">${esc(j.job_id)}</td>
+        <td>${esc(j.kind||'—')}</td>
+        <td>${stChip(j.status)}</td>
+        <td class="mono">${j.report_summary?.risk_score!=null?j.report_summary.risk_score+' ('+esc(j.report_summary.severity||'')+')':'—'}</td>
+        <td class="mono">${esc(fmtTime(j.submitted_at))}</td>
+      </tr>`).join(''):'<tr><td class="empty" colspan="5">No PhishTool jobs yet.</td></tr>';
+  }catch(e){document.getElementById('phishBody').innerHTML=`<tr><td class="empty" colspan="5">${esc(e.message)}</td></tr>`;}
+}
+
+async function inspectPhishJob(id){
+  const panel=document.getElementById('phishReportPanel'),pre=document.getElementById('phishReportPre');
+  panel.classList.remove('hidden');document.getElementById('phishReportTitle').textContent='PhishTool Job: '+id;pre.textContent='Loading…';
+  try{const d=await api('/api/phish/result/'+encodeURIComponent(id));pre.textContent=JSON.stringify(d,null,2);}
+  catch(e){pre.textContent='Error: '+e.message;}
+}
+
+async function submitPhish(){
+  const fb=document.getElementById('phishFeedback'),file=document.getElementById('emlFile').files[0];
+  fb.textContent='Submitting…';
+  try{
+    let payload;
+    if(file){
+      const buf=await file.arrayBuffer();let bin='';const bytes=new Uint8Array(buf);
+      for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+      payload={eml_base64:btoa(bin)};
+    }else{payload=JSON.parse(document.getElementById('phishJson').value);}
+    const d=await api('/api/phish/submit',{method:'POST',ct:'application/json',body:JSON.stringify(payload)});
+    fb.textContent='Queued job: '+d.job_id;document.getElementById('emlFile').value='';
+    setTimeout(()=>{loadPhish();refreshAll();},800);
+  }catch(e){fb.textContent='Error: '+e.message;}
+}
+
+async function runVtTool(){
+  const out=document.getElementById('vtOut');out.classList.remove('hidden');out.textContent='Querying VirusTotal…';
+  try{
+    const res=await api('/tools/vt.lookup_ioc/invoke',{method:'POST',ct:'application/json',body:JSON.stringify({case_id:'gateway-ui',playbook_id:'OPERATOR',arguments:{ioc:document.getElementById('vtIoc').value,ioc_type:document.getElementById('vtType').value}})});
+    out.textContent=JSON.stringify(res.result,null,2);
+    refreshAll();
+  }catch(e){out.textContent='Error: '+e.message;}
+}
+
+const ih=(location.hash||'').replace('#','');if(['overview','registry','siem','phish','cmd','vt'].includes(ih))switchTab(ih);
+refreshAll();setInterval(refreshAll,3000);
+</script></body></html>"""

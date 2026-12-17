@@ -1,0 +1,373 @@
+[
+  {
+    "time": "2026-12-17T03:13:47.388901+00:00",
+    "host": "win-wkst-14",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-wkst-14"
+      },
+      "process": {
+        "name": "explorer.exe",
+        "command_line": "C:\\Windows\\explorer.exe",
+        "parent": {
+          "name": "userinit.exe"
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T03:33:47.388901+00:00",
+    "host": "win-wkst-14",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-wkst-14"
+      },
+      "process": {
+        "name": "chrome.exe",
+        "command_line": "\"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe\"",
+        "parent": {
+          "name": "explorer.exe"
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T03:53:47.388901+00:00",
+    "host": "win-fin-03",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-fin-03"
+      },
+      "process": {
+        "name": "svchost.exe",
+        "command_line": "C:\\Windows\\System32\\svchost.exe -k netsvcs -p",
+        "parent": {
+          "name": "services.exe"
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T04:18:47.388901+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "newsletter@github.com",
+      "recipient": "analyst@example.com",
+      "subject": "Weekly digest",
+      "content": "Your weekly repository summary.",
+      "has_link": false,
+      "has_attachment": false,
+      "auth_result": "spf=pass; dkim=pass; dmarc=pass"
+    }
+  },
+  {
+    "time": "2026-12-17T04:43:47.388901+00:00",
+    "host": "win-wkst-22",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-wkst-22"
+      },
+      "process": {
+        "name": "teams.exe",
+        "command_line": "C:\\Users\\river\\AppData\\Local\\Microsoft\\Teams\\current\\Teams.exe",
+        "parent": {
+          "name": "explorer.exe"
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T05:08:47.388901+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "internal",
+      "sender": "it-helpdesk@example.com",
+      "recipient": "finance@example.com",
+      "subject": "Scheduled maintenance tonight",
+      "content": "VPN maintenance starts at 22:00 UTC.",
+      "has_link": false,
+      "has_attachment": false,
+      "auth_result": "spf=pass; dmarc=pass"
+    }
+  },
+  {
+    "time": "2026-12-17T05:33:47.388901+00:00",
+    "host": "win-fin-03",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-fin-03"
+      },
+      "process": {
+        "name": "excel.exe",
+        "command_line": "\"C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE\" Q4_Budget.xlsx",
+        "parent": {
+          "name": "explorer.exe"
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T05:58:47.388901+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "promo@bargain-hats.invalid",
+      "recipient": "sales@example.com",
+      "subject": "Save 40% on office chairs this week",
+      "content": "Reply to this email for our printed catalog.",
+      "has_link": false,
+      "has_attachment": false,
+      "auth_result": "spf=pass; dmarc=pass"
+    }
+  },
+  {
+    "time": "2026-12-17T06:23:47.388901+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "security-alert@microsoft-verify.invalid",
+      "recipient": "river@example.com",
+      "subject": "Urgent: Password expires in 2 hours",
+      "content": "Verify your account immediately at https://login-reset.microsoft-verify.invalid/auth to avoid lockout.",
+      "urls": [
+        "https://login-reset.microsoft-verify.invalid/auth"
+      ],
+      "has_link": true,
+      "has_attachment": false,
+      "auth_result": "spf=fail; dmarc=fail"
+    }
+  },
+  {
+    "time": "2026-12-17T06:51:47.388901+00:00",
+    "host": "mail-gw-02",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "billing@overdue-invoices.invalid",
+      "recipient": "ap-team@example.com",
+      "subject": "Past Due Invoice #INV-88412",
+      "content": "Please open the attached invoice or pay online at https://pay.overdue-invoices.invalid/inv88412",
+      "urls": [
+        "https://pay.overdue-invoices.invalid/inv88412"
+      ],
+      "attachment": "INV-88412.pdf.lnk",
+      "has_link": true,
+      "has_attachment": true,
+      "auth_result": "spf=softfail; dmarc=fail"
+    }
+  },
+  {
+    "time": "2026-12-17T07:15:47.388901+00:00",
+    "host": "win-wkst-14",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-wkst-14"
+      },
+      "user": {
+        "name": "CORP\\river"
+      },
+      "process": {
+        "name": "powershell.exe",
+        "pid": 7412,
+        "command_line": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoP -NonI -W Hidden -Enc SQBFAFgA",
+        "parent": {
+          "name": "winword.exe",
+          "pid": 5120
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T07:31:47.388901+00:00",
+    "host": "win-wkst-14",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-wkst-14"
+      },
+      "process": {
+        "name": "runtimebroker.exe",
+        "command_line": "C:\\Windows\\System32\\RuntimeBroker.exe -Embedding",
+        "parent": {
+          "name": "svchost.exe"
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T07:48:47.388901+00:00",
+    "host": "win-fin-03",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-fin-03"
+      },
+      "user": {
+        "name": "CORP\\m.chen"
+      },
+      "process": {
+        "name": "cmd.exe",
+        "pid": 8904,
+        "command_line": "cmd.exe /c whoami /all && nltest /dclist:corp.local",
+        "parent": {
+          "name": "excel.exe",
+          "pid": 4312
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T08:05:47.388901+00:00",
+    "host": "win-wkst-22",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-wkst-22"
+      },
+      "user": {
+        "name": "CORP\\a.patel"
+      },
+      "process": {
+        "name": "powershell.exe",
+        "pid": 6328,
+        "command_line": "powershell.exe -ExecutionPolicy Bypass -File C:\\Users\\a.patel\\AppData\\Local\\Temp\\update.ps1",
+        "parent": {
+          "name": "wscript.exe",
+          "pid": 6190
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T08:21:47.388901+00:00",
+    "host": "win-wkst-14",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-wkst-14"
+      },
+      "user": {
+        "name": "CORP\\river"
+      },
+      "process": {
+        "name": "rundll32.exe",
+        "pid": 9102,
+        "command_line": "rundll32.exe C:\\Users\\Public\\helper.dll,DllRegisterServer",
+        "parent": {
+          "name": "powershell.exe",
+          "pid": 7412
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T08:31:47.388901+00:00",
+    "host": "win-wkst-22",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-wkst-22"
+      },
+      "process": {
+        "name": "svchost.exe",
+        "pid": 9411,
+        "command_line": "C:\\Windows\\System32\\svchost.exe -k wsappx -p",
+        "parent": {
+          "name": "explorer.exe",
+          "pid": 2048
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T08:37:47.388901+00:00",
+    "host": "win-fin-03",
+    "sourcetype": "sysmon",
+    "source": "XmlWinEventLog:Microsoft-Windows-Sysmon/Operational",
+    "event": {
+      "datasource": "sysmon",
+      "EventCode": 1,
+      "host": {
+        "name": "win-fin-03"
+      },
+      "process": {
+        "name": "spoolsv.exe",
+        "command_line": "C:\\Windows\\System32\\spoolsv.exe",
+        "parent": {
+          "name": "services.exe"
+        }
+      }
+    }
+  },
+  {
+    "time": "2026-12-17T08:41:47.388901+00:00",
+    "host": "mail-gw-01",
+    "sourcetype": "email",
+    "source": "mail",
+    "event": {
+      "datasource": "email",
+      "direction": "inbound",
+      "sender": "support@stripe.com",
+      "recipient": "finance@example.com",
+      "subject": "Monthly payout receipt",
+      "content": "Your payout has been initiated.",
+      "has_link": false,
+      "has_attachment": false,
+      "auth_result": "spf=pass; dkim=pass; dmarc=pass"
+    }
+  }
+]
