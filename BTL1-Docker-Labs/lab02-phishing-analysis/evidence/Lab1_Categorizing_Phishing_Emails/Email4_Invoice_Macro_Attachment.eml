@@ -1,0 +1,34 @@
+Content-Type: multipart/mixed; boundary="===============1934085401816582348=="
+MIME-Version: 1.0
+Received: from mail.vendor-billing-sim.invalid ([203.0.113.45]) by
+ mx1.cerulean.local; Wed, 11 Nov 2026 09:44:15 +0000
+X-Sender-IP: 203.0.113.45
+From: Accounts Payable <ap@vendor-billing-sim.invalid>
+To: lily.smith@cerulean.local
+Subject: Overdue Invoice #88412 - Immediate Payment Required
+Date: Wed, 11 Nov 2026 09:44:10 +0000
+
+--===============1934085401816582348==
+Content-Type: text/plain; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+Attached is your overdue invoice. Open in Microsoft Word and click 'Enable Content' if formatting looks distorted.
+--===============1934085401816582348==
+Content-Type: 
+ application/vnd.openxmlformats-officedocument.wordprocessingml.document
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="Invoice_88412_EnableContent.docx"
+
+UEsDBBQAAAAIAN1ykV2i7cddbAAAAHMAAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbBXMUQ7CIAwA
+0KuQ/g/QD2PM2P48wTwAwcoWoSW0MXh74zvAm9dRi/lgl4MpwMl6MEiJnwflAI/tPl1hXebt21DM
+qIUkwK7abs5J2rFGsdyQRi0v7jWqWO7ZtZjeMaM7e39xiUmRdNL/AW75AVBLAwQUAAAACADdcpFd
+VwhJOnwAAAChAAAAEQAAAHdvcmQvZG9jdW1lbnQueG1sTc4xC8JADAXgv5JRB+lejsJdGiWYy0G9
+q7vWUVtKpfjvJXVx+R5keC9urYfx/n4+Xkvj1vo2Dh/LyZiNpblwLOIztRA9dgmkdARtwhJJMxwA
+hfEMpD4IASbNds4JeqYrsPaJkWAXSPmkID7AkYX2rrJuc96cNn/71d9TX1BLAQIUABQAAAAIAN1y
+kV2i7cddbAAAAHMAAAATAAAAAAAAAAAAAACAAQAAAABbQ29udGVudF9UeXBlc10ueG1sUEsBAhQA
+FAAAAAgA3XKRXVcISTp8AAAAoQAAABEAAAAAAAAAAAAAAIABnQAAAHdvcmQvZG9jdW1lbnQueG1s
+UEsFBgAAAAACAAIAgAAAAEgBAAAAAA==
+
+--===============1934085401816582348==--

@@ -115,10 +115,14 @@ services:
       PHISHTOOL_API_KEY: ${PHISHTOOL_API_KEY:-}
       PHISHTOOL_POLL_TIMEOUT_SECONDS: ${PHISHTOOL_POLL_TIMEOUT_SECONDS:-180}
       TRIAGE_REVIEW_TOKEN: ${TRIAGE_REVIEW_TOKEN:-}
+      TRIAGE_CONFIG_TOKEN: ${TRIAGE_CONFIG_TOKEN:-}
+      OPENROUTER_CONFIG_PATH: /app/data/openrouter.json
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    volumes:
+      - triage-agent-data:/app/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
     expose:
@@ -130,6 +134,7 @@ services:
         condition: service_healthy
     networks:
       - internal_net
+      - egress_net
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
@@ -163,3 +168,4 @@ volumes:
   redis-data:
   splunk-light-data:
   splunk-enterprise-data:
+  triage-agent-data:

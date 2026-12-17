@@ -1,9 +1,14 @@
+import json
+import stat
 import unittest
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+import app as triage_app
 from app import AlertPayload, CASES_DB, _phishtool_payload, app
 
 
@@ -33,6 +38,69 @@ class HumanReviewTests(unittest.TestCase):
         self.assertIn("SIEM write-back:", response.text)
         self.assertIn('id="healthStatus"', response.text)
         self.assertIn('SIEM ${siemStatus.replaceAll', response.text)
+        self.assertIn('id="openRouterApiKeyInput"', response.text)
+        self.assertIn('id="saveLlmConfigButton"', response.text)
+        self.assertIn('fetch("/api/config/llm"', response.text)
+
+    def test_openrouter_config_requires_token_and_persists_verified_settings(self):
+        names = (
+            "OPENROUTER_API_KEY",
+            "OPENROUTER_BASE_URL",
+            "EXPLICIT_LLM_BASE_URL",
+            "LLM_CONFIGURED",
+            "ENDPOINT_HOST",
+            "CUSTOM_LLM_ENDPOINT",
+            "ENV_MODELS",
+            "SELECTED_LLM_MODEL",
+            "CANDIDATE_MODELS",
+        )
+        previous = {name: getattr(triage_app, name) for name in names}
+
+        def restore_settings():
+            for name, value in previous.items():
+                setattr(triage_app, name, value)
+
+        self.addCleanup(restore_settings)
+        with TemporaryDirectory() as directory:
+            config_path = Path(directory) / "openrouter.json"
+            with patch("app.OPENROUTER_CONFIG_PATH", str(config_path)), patch(
+                "app.TRIAGE_CONFIG_TOKEN", "config-secret"
+            ), patch(
+                "app.verify_openrouter_settings", new_callable=AsyncMock
+            ) as verify:
+                payload = {"api_key": "test-openrouter-key", "model": "openai/gpt-4o-mini"}
+                unauthorized = self.client.post("/api/config/llm", json=payload)
+                saved = self.client.post(
+                    "/api/config/llm",
+                    json=payload,
+                    headers={"Authorization": "Bearer config-secret"},
+                )
+                status = self.client.get("/api/config/llm").json()
+
+                self.assertEqual(unauthorized.status_code, 401)
+                self.assertEqual(saved.status_code, 200)
+                self.assertEqual(saved.json()["model"], payload["model"])
+                self.assertEqual(triage_app.OPENROUTER_API_KEY, payload["api_key"])
+                self.assertEqual(triage_app.CANDIDATE_MODELS, [payload["model"]])
+                self.assertTrue(status["api_key_configured"])
+                self.assertNotIn("api_key", status)
+                verify.assert_awaited_once_with(payload["api_key"], payload["model"])
+                self.assertEqual(json.loads(config_path.read_text())["api_key"], payload["api_key"])
+                self.assertEqual(stat.S_IMODE(config_path.stat().st_mode), 0o600)
+
+    def test_openrouter_config_does_not_save_unverified_credentials(self):
+        with patch("app.TRIAGE_CONFIG_TOKEN", ""), patch(
+            "app.verify_openrouter_settings",
+            new_callable=AsyncMock,
+            side_effect=triage_app.HTTPException(status_code=422, detail="Invalid OpenRouter key"),
+        ), patch("app._persist_openrouter_settings") as persist:
+            response = self.client.post(
+                "/api/config/llm",
+                json={"api_key": "invalid-key", "model": "openai/gpt-4o-mini"},
+            )
+
+        self.assertEqual(response.status_code, 422)
+        persist.assert_not_called()
 
     def test_health_reports_unconfigured_connectors(self):
         with patch("app.LLM_CONFIGURED", False):

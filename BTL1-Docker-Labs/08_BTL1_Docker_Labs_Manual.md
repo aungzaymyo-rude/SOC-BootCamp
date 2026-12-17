@@ -198,57 +198,61 @@ docker exec -it btl1-lab04-dfir bash
 docker compose down
 ```
 
-### Hands-On Missions (5 Complete DFIR Labs!)
-1. **Mission 4A — Metadata & Steganography (`/evidence/01_metadata_and_stego/`):**
+### Hands-On Missions (All 10 BTL1 DFIR Lab Artifacts Already Pre-Built on Disk in `./evidence/`!)
+1. **Mission 4A — File Systems (`Lab1_File_Systems/`):**
    ```bash
-   exiftool /evidence/01_metadata_and_stego/office_selfie.jpg
-   exiftool /evidence/01_metadata_and_stego/office_selfie.jpg | grep -iE "Make|Model|Artist|GPS|Comment"
-   unzip -l /evidence/01_metadata_and_stego/dog_archive.jpg
-   unzip /evidence/01_metadata_and_stego/dog_archive.jpg -d /tmp/unzipped && cat /tmp/unzipped/secret_c2.txt
-   steghide extract -sf /evidence/01_metadata_and_stego/dog_steghide.jpg -p blueteam -xf /tmp/steg_out.txt && cat /tmp/steg_out.txt
+   # Identify FAT16 vs FAT32 inside Docker (or open both .img files right now in Windows FTK Imager / Autopsy!):
+   fsstat /evidence/Lab1_File_Systems/disk_fat16.img | head -n 25
+   fsstat /evidence/Lab1_File_Systems/disk_fat32.img | head -n 25
    ```
-2. **Mission 4B — File Systems, `scalpel` Carving & Autopsy (`/evidence/02_disk_carving_and_autopsy/`):**
+2. **Mission 4B — Metadata & `scalpel` File Carving (`Lab2_Metadata_and_File_Carving/`):**
    ```bash
-   # Identify filesystem & list allocated + deleted (*) entries:
-   fsstat /evidence/02_disk_carving_and_autopsy/suspect_usb_fat32.img | head -n 30
-   fls -r /evidence/02_disk_carving_and_autopsy/suspect_usb_fat32.img
+   exiftool /evidence/Lab2_Metadata_and_File_Carving/dummy_report.pdf
+   exiftool /evidence/Lab2_Metadata_and_File_Carving/office_photo.jpg | grep -iE "Make|Model|Artist|Comment|Description"
 
-   # Carve deleted JPEG from unallocated space using Scalpel:
+   # Carve hidden JPEG, GIF & PNG from raw unallocated image using Scalpel:
    cp /etc/scalpel/scalpel.conf /tmp/my_scalpel.conf
-   sed -i 's/^#\(jpg\s\)/\1/' /tmp/my_scalpel.conf
-   rm -rf /tmp/carved && scalpel -c /tmp/my_scalpel.conf /evidence/02_disk_carving_and_autopsy/suspect_usb_fat32.img -o /tmp/carved
-   md5sum /tmp/carved/jpg-*/00000000.jpg
-   cat /evidence/02_disk_carving_and_autopsy/README_IMAGE_INFO.txt
+   sed -i 's/^#\(jpg\|gif\|png\)\s/\1\t/' /tmp/my_scalpel.conf
+   rm -rf /tmp/carved && scalpel -c /tmp/my_scalpel.conf /evidence/Lab2_Metadata_and_File_Carving/carve_evidence.img -o /tmp/carved
+   md5sum /tmp/carved/*/*
+   cat /evidence/Lab2_Metadata_and_File_Carving/CARVE_VERIFICATION_HASHES.txt
    ```
-   * **Windows Autopsy Exam Drill:** Launch **Autopsy** on Windows $\rightarrow$ `New Case` $\rightarrow$ `Add Data Source` (`Disk Image or VM File`) $\rightarrow$ select `D:\Ec-Council Course\BTL1\BTL1-Docker-Labs\lab04-digital-forensics\evidence\02_disk_carving_and_autopsy\suspect_usb_fat32.img` $\rightarrow$ inspect `Views → Deleted Files` and extract `stolen_blueprint.jpg` and `secret_notes.txt`!
-3. **Mission 4C — Windows Recycle Bin `$I`/`$R` Analysis (`/evidence/03_windows_recycle_bin/`):**
-   * On Windows (using free Eric Zimmerman **`RBCmd.exe`**):
-     ```powershell
-     RBCmd.exe -d "D:\Ec-Council Course\BTL1\BTL1-Docker-Labs\lab04-digital-forensics\evidence\03_windows_recycle_bin\$Recycle.Bin" --csv C:\Temp\RB_Out
-     ```
-   * Cross-reference SID `...-1010` against `wmic_sid_map.txt` (`Simon.Leeves`) and read the paired `$R` files!
-4. **Mission 4D — Linux Host Forensics & Password Cracking (`/evidence/04_linux_triage/`):**
+3. **Mission 4C — Hashing & Integrity (`Lab3_Hashing_and_Integrity/`):**
    ```bash
-   cd /evidence/04_linux_triage
-   cat etc/passwd                                       # Spot UID/GID 0 backdoor account!
+   md5sum /evidence/Lab3_Hashing_and_Integrity/tastypancakes.jpg
+   sha1sum /evidence/Lab3_Hashing_and_Integrity/tastypancakes.jpg
+   sha256sum /evidence/Lab3_Hashing_and_Integrity/tastypancakes.jpg
+   echo -n 'apple' | md5sum   # Matches challenge hash in HASH_VERIFY.txt!
+   ```
+4. **Mission 4D — Windows Programs: LNK, Prefetch & Jump Lists (`Lab5_Windows_Programs_LNK_Prefetch_JumpLists/`):**
+   * Inspect the **3 real Windows `.lnk` shortcuts** (`PlagueRat_Batch.lnk`, `PowerShell_Payload.lnk`, `Q4_Financial_Brief.lnk`) in **Windows File Analyzer** or `LECmd.exe`.
+   * Run Eric Zimmerman's **`PECmd.exe -d "...\Lab5_Windows_Programs_LNK_Prefetch_JumpLists\Prefetch"`** on the real Windows 10 `.pf` files (`CMD.EXE`, `CHROME.EXE`, `CALC.EXE`).
+   * Open the **3 real Windows 10 `.automaticDestinations-ms`** files inside **`JumpLists\`** using **JumpList Explorer**.
+5. **Mission 4E — Windows Browser Forensics (`Lab6_Windows_Browsers/`):**
+   * Open **`Chrome\User Data\Default\History`** and **`Firefox\Profiles\btl1.default-release\places.sqlite`** in **Foxton Browser History Viewer** or **DB Browser for SQLite** (or query via `sqlite3`!). Filter for `file:///` to find the downloaded `FThwMIR.zip` from `secretbeauty.ge`!
+6. **Mission 4F — Windows Recycle Bin `$I`/`$R` (`Lab7_Windows_Recycle_Bin/`):**
+   ```powershell
+   # Parse all SID folders recursively on Windows with Eric Zimmerman's RBCmd.exe:
+   RBCmd.exe -d "D:\Ec-Council Course\BTL1\BTL1-Docker-Labs\lab04-digital-forensics\evidence\Lab7_Windows_Recycle_Bin\$Recycle.Bin" --csv C:\Temp\RB_Out
+   ```
+   * Correlate SIDs `...-1010` (`Simon.Leeves`) and `...-1013` (`Rick.Sanchez`) against `wmic_sid_map.txt` and inspect the paired `$R` files!
+7. **Mission 4G — Linux Host Forensics, Cracking & Steganography (`Lab8_Linux_Triage_and_Stego/`):**
+   ```bash
+   cd /evidence/Lab8_Linux_Triage_and_Stego
+   cat etc/passwd                                       # Spot UID 1001 / GID 0 backdoor account!
    cat var/lib/dpkg/status | grep Package               # Spot installed nikto/steghide/nmap
-   cat var/log/auth.log
-   cat var/log/apache2/access.log                       # Spot webshell ?cmd=whoami
+   cat var/log/auth.log && cat var/log/apache2/access.log && cat var/log/cron
    ls -la home/jdoe && cat home/jdoe/.bash_history && cat home/jdoe/.persist_beacon.sh
+   # Steganography (ZIP-in-JPG + steghide once container starts):
+   unzip -o stego/dog_archive.jpg -d /tmp/unzipped && cat /tmp/unzipped/secret_c2.txt
+   steghide extract -sf stego/dog_steghide.jpg -p blueteam -xf /tmp/steg.txt && cat /tmp/steg.txt
    # Crack /etc/shadow with John the Ripper:
    unshadow etc/passwd etc/shadow > /tmp/combined.txt
-   john --wordlist=mini_wordlist.txt /tmp/combined.txt
-   john --show /tmp/combined.txt
+   john --wordlist=mini_wordlist.txt /tmp/combined.txt && john --show /tmp/combined.txt
    ```
-5. **Mission 4E — Volatility 3 CLI Readiness:**
-   ```bash
-   vol --help
-   # Drop any public memory dump (e.g., CyberDefenders Reveal / DumpMe .raw) into ./evidence/ and run:
-   # vol -f /evidence/memdump.raw windows.info
-   # vol -f /evidence/memdump.raw windows.pstree
-   # vol -f /evidence/memdump.raw windows.cmdline
-   # vol -f /evidence/memdump.raw windows.netscan
-   ```
+8. **Mission 4H — Volatility 3 (`Lab9_Volatility_Memory/`) & Autopsy Full Disk (`Lab10_Autopsy_Disk_Investigation/`):**
+   * **Autopsy Exam Drill (Works Right Now on Windows!):** Launch **Autopsy** $\rightarrow$ `New Case` $\rightarrow$ `Add Data Source` (`Disk Image or VM File`) $\rightarrow$ select `Lab10_Autopsy_Disk_Investigation\suspect_workstation_fat32.img` $\rightarrow$ run `Recent Activity`, `Exif Parser`, `Email Parser`, `File Type Identification` $\rightarrow$ inspect `Views → Deleted Files` (`STOLEN.JPG`, `SECRETS.TXT`), `EXIF Metadata` (`SELFIE.JPG`), and `E-Mail Messages` (`PHISH.EML`)!
+   * **Volatility 3:** Follow `Lab9_Volatility_Memory\README_VOLATILITY_SAMPLES.md` to drop a free public Windows RAM dump into `Lab9_Volatility_Memory/` and run `vol -f /evidence/Lab9_Volatility_Memory/<dump> windows.info / pstree / cmdline / netscan`.
 
 ---
 

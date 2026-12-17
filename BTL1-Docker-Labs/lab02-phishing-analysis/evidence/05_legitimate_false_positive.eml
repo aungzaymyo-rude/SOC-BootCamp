@@ -1,0 +1,20 @@
+Received: from mail.cerulean.local ([10.10.1.25]) by mx1.cerulean.local with
+ ESMTPS; Fri, 13 Nov 2026 08:30:00 +0000
+Authentication-Results:
+ mx1.cerulean.local; spf=pass; dkim=pass header.d=cerulean.local; dmarc=pass
+From: Internal HR Communications <hr-news@cerulean.local>
+To: all-staff@cerulean.local
+Subject: Reminder: Annual Benefits Enrollment Window Closes Friday
+Date: Fri, 13 Nov 2026 08:29:55 +0000
+Message-ID: <fp-005@cerulean.local>
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+Hello Team,
+
+Reminder to review annual health benefits inside our internal HR portal befor=
+e 5 PM Friday.
+No password entry via email link is required.
+
+Cerulean HR Team

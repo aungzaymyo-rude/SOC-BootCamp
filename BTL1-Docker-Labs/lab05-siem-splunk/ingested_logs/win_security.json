@@ -1,0 +1,9 @@
+{"timestamp": "2026-11-10T14:05:00.000Z", "host": "WE8105DESK", "EventCode": 4625, "Account_Name": "Administrator", "Logon_Type": 10, "Status": "0xC000006A", "Source_Network_Address": "40.80.148.42"}
+{"timestamp": "2026-11-10T14:05:05.000Z", "host": "WE8105DESK", "EventCode": 4625, "Account_Name": "Guest", "Logon_Type": 10, "Status": "0xC0000072", "Source_Network_Address": "40.80.148.42"}
+{"timestamp": "2026-11-10T14:05:20.000Z", "host": "WE8105DESK", "EventCode": 4624, "Account_Name": "Administrator", "Logon_Type": 10, "Logon_ID": "0x25A036D", "Source_Network_Address": "40.80.148.42"}
+{"timestamp": "2026-11-10T14:05:21.000Z", "host": "WE8105DESK", "EventCode": 4672, "Account_Name": "Administrator", "Logon_ID": "0x25A036D", "Privileges": "SeDebugPrivilege SeTakeOwnershipPrivilege SeBackupPrivilege"}
+{"timestamp": "2026-11-10T14:06:10.000Z", "host": "WE8105DESK", "EventCode": 4720, "Subject_Account": "Administrator", "Account_Name": "ServiceeAccount", "Message": "A user account was created"}
+{"timestamp": "2026-11-10T14:06:22.000Z", "host": "WE8105DESK", "EventCode": 4732, "Subject_Account": "Administrator", "Account_Name": "ServiceeAccount", "Group_Name": "Administrators", "Message": "A member was added to a security-enabled local group"}
+{"timestamp": "2026-11-10T14:07:05.000Z", "host": "WE8105DESK", "EventCode": 4624, "Account_Name": "ServiceeAccount", "Logon_Type": 10, "Logon_ID": "0x25A99F1", "Source_Network_Address": "40.80.148.42"}
+{"timestamp": "2026-11-10T14:07:06.000Z", "host": "WE8105DESK", "EventCode": 4672, "Account_Name": "ServiceeAccount", "Logon_ID": "0x25A99F1", "Privileges": "SeDebugPrivilege SeTakeOwnershipPrivilege"}
+{"timestamp": "2026-11-10T14:09:40.000Z", "host": "WE8105DESK", "EventCode": 4634, "Account_Name": "ServiceeAccount", "Logon_ID": "0x25A99F1", "Message": "An account was logged off"}

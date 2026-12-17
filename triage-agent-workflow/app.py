@@ -17,9 +17,11 @@ from pydantic import BaseModel, Field
 
 app = FastAPI(title="SOC AI Triage & HITL Approval Console")
 
+OPENROUTER_CONFIG_PATH = os.getenv("OPENROUTER_CONFIG_PATH", "/app/data/openrouter.json")
+OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", os.getenv("LLM_API_KEY", "")).strip()
 OPENROUTER_BASE_URL = (
-    os.getenv("OPENROUTER_BASE_URL") or os.getenv("LLM_BASE_URL") or "https://openrouter.ai/api/v1"
+    os.getenv("OPENROUTER_BASE_URL") or os.getenv("LLM_BASE_URL") or OPENROUTER_DEFAULT_BASE_URL
 ).strip().rstrip("/")
 EXPLICIT_LLM_BASE_URL = bool(
     (os.getenv("OPENROUTER_BASE_URL") or "").strip() or (os.getenv("LLM_BASE_URL") or "").strip()
@@ -30,6 +32,8 @@ try:
 except ValueError:
     ENDPOINT_HOST = ""
 CUSTOM_LLM_ENDPOINT = EXPLICIT_LLM_BASE_URL and not ENDPOINT_HOST.endswith("openrouter.ai")
+TRIAGE_CONFIG_TOKEN = os.getenv("TRIAGE_CONFIG_TOKEN", "").strip()
+OPENROUTER_CONFIG_LOCK = threading.RLock()
 SPLUNK_BASE_URL = os.getenv("SPLUNK_BASE_URL", "").strip().rstrip("/")
 SPLUNK_HEC_TOKEN = os.getenv("SPLUNK_HEC_TOKEN", "").strip()
 PHISHTOOL_URL = os.getenv("PHISHTOOL_URL", "").strip().rstrip("/")
@@ -60,9 +64,63 @@ ENV_MODELS = [
     for m in os.getenv("OPENROUTER_MODELS", os.getenv("LLM_MODEL", "")).split(",")
     if m.strip()
 ]
+SELECTED_LLM_MODEL = ""
 CANDIDATE_MODELS = ENV_MODELS if CUSTOM_LLM_ENDPOINT else (
     ENV_MODELS + [m for m in DEFAULT_CANDIDATE_MODELS if m not in ENV_MODELS]
 )
+
+
+def _apply_openrouter_settings(api_key: str, model: str) -> None:
+    global OPENROUTER_API_KEY, OPENROUTER_BASE_URL, EXPLICIT_LLM_BASE_URL
+    global LLM_CONFIGURED, ENDPOINT_HOST, CUSTOM_LLM_ENDPOINT
+    global ENV_MODELS, SELECTED_LLM_MODEL, CANDIDATE_MODELS
+
+    OPENROUTER_API_KEY = api_key.strip()
+    OPENROUTER_BASE_URL = OPENROUTER_DEFAULT_BASE_URL
+    EXPLICIT_LLM_BASE_URL = True
+    LLM_CONFIGURED = bool(OPENROUTER_API_KEY)
+    ENDPOINT_HOST = "openrouter.ai"
+    CUSTOM_LLM_ENDPOINT = False
+    SELECTED_LLM_MODEL = model.strip()
+    ENV_MODELS = [SELECTED_LLM_MODEL] if SELECTED_LLM_MODEL else []
+    CANDIDATE_MODELS = ENV_MODELS or DEFAULT_CANDIDATE_MODELS.copy()
+
+
+def _load_openrouter_settings() -> None:
+    try:
+        with open(OPENROUTER_CONFIG_PATH, encoding="utf-8") as config_file:
+            config = json.load(config_file)
+    except FileNotFoundError:
+        return
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Unable to load OpenRouter configuration: {exc}") from exc
+
+    api_key = config.get("api_key") if isinstance(config, dict) else None
+    model = config.get("model") if isinstance(config, dict) else None
+    if not isinstance(api_key, str) or not isinstance(model, str) or not api_key.strip() or not model.strip():
+        raise RuntimeError("Persisted OpenRouter configuration must contain a non-empty api_key and model.")
+    _apply_openrouter_settings(api_key, model)
+
+
+def _persist_openrouter_settings(api_key: str, model: str) -> None:
+    config_directory = os.path.dirname(OPENROUTER_CONFIG_PATH) or "."
+    os.makedirs(config_directory, mode=0o700, exist_ok=True)
+    temporary_path = f"{OPENROUTER_CONFIG_PATH}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(temporary_path, "w", encoding="utf-8") as config_file:
+            os.chmod(temporary_path, 0o600)
+            json.dump({"api_key": api_key, "model": model}, config_file)
+            config_file.write("\n")
+        os.replace(temporary_path, OPENROUTER_CONFIG_PATH)
+    except OSError:
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+_load_openrouter_settings()
 
 # In-memory HITL case store for Codespaces testing
 CASES_DB: Dict[str, Dict[str, Any]] = {}
@@ -83,6 +141,11 @@ class HumanDecisionPayload(BaseModel):
     edited_rule_tuning: Optional[str] = Field(default=None, max_length=4000)
 
 
+class OpenRouterConfigPayload(BaseModel):
+    api_key: str = Field(min_length=1, max_length=512)
+    model: str = Field(min_length=1, max_length=200)
+
+
 async def require_review_token(request: Request) -> None:
     if not TRIAGE_REVIEW_TOKEN:
         return
@@ -91,6 +154,46 @@ async def require_review_token(request: Request) -> None:
         authorization[7:], TRIAGE_REVIEW_TOKEN
     ):
         raise HTTPException(status_code=401, detail="A valid Bearer token is required for case review")
+
+
+def _require_config_token(request: Request) -> None:
+    if not TRIAGE_CONFIG_TOKEN:
+        return
+    authorization = request.headers.get("authorization", "")
+    if not authorization.lower().startswith("bearer ") or not hmac.compare_digest(
+        authorization[7:], TRIAGE_CONFIG_TOKEN
+    ):
+        raise HTTPException(status_code=401, detail="A valid Bearer token is required to change LLM settings")
+
+
+async def verify_openrouter_settings(api_key: str, model: str) -> None:
+    if is_embedding_model(model):
+        raise HTTPException(status_code=422, detail="Choose a chat-completion model, not an embedding model.")
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+            auth_response = await client.get(f"{OPENROUTER_DEFAULT_BASE_URL}/key", headers=headers)
+            if auth_response.status_code in {401, 403}:
+                raise HTTPException(status_code=422, detail="OpenRouter rejected this API key.")
+            if auth_response.status_code != 200:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"OpenRouter API-key check failed with HTTP {auth_response.status_code}.",
+                )
+            response = await client.get(f"{OPENROUTER_DEFAULT_BASE_URL}/models", headers=headers)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Could not reach OpenRouter: {type(exc).__name__}") from exc
+
+    if response.status_code in {401, 403}:
+        raise HTTPException(status_code=422, detail="OpenRouter rejected this API key.")
+    if response.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"OpenRouter model check failed with HTTP {response.status_code}.")
+    try:
+        model_ids = {item["id"] for item in response.json().get("data", []) if isinstance(item, dict) and item.get("id")}
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="OpenRouter returned an invalid model catalog.") from exc
+    if model not in model_ids:
+        raise HTTPException(status_code=422, detail="That model ID is not in the current OpenRouter model catalog.")
 
 
 def is_embedding_model(model_id: str) -> bool:
@@ -110,6 +213,14 @@ def public_llm_endpoint() -> str:
         return urlunsplit((parsed.scheme, host, parsed.path.rstrip("/"), "", ""))
     except ValueError:
         return "Invalid endpoint configuration"
+
+
+def active_llm_model() -> str:
+    if SELECTED_LLM_MODEL:
+        return SELECTED_LLM_MODEL
+    if ENV_MODELS:
+        return ENV_MODELS[0]
+    return CANDIDATE_MODELS[0] if LLM_CONFIGURED and CANDIDATE_MODELS else ""
 
 
 async def discover_available_models(client: httpx.AsyncClient) -> Dict[str, Any]:
@@ -591,7 +702,8 @@ async def health():
             "authentication_configured": bool(OPENROUTER_API_KEY),
             "endpoint": public_llm_endpoint(),
             "endpoint_type": "Custom OpenAI-compatible endpoint" if CUSTOM_LLM_ENDPOINT else "OpenRouter",
-            "configured_models": ENV_MODELS,
+            "configured_models": [SELECTED_LLM_MODEL] if SELECTED_LLM_MODEL else ENV_MODELS,
+            "selected_model": active_llm_model(),
             "available_models": info["ordered_chat_models"],
             "discovery_status": info["discovery_status"],
         },
@@ -631,7 +743,47 @@ async def health():
             },
         ],
         "hitl_review_auth_configured": bool(TRIAGE_REVIEW_TOKEN),
+        "llm_config_auth_required": bool(TRIAGE_CONFIG_TOKEN),
         "pending_hitl_cases": _pending_review_count(),
+    }
+
+
+@app.get("/api/config/llm")
+async def get_llm_configuration():
+    return {
+        "configured": LLM_CONFIGURED,
+        "endpoint": public_llm_endpoint(),
+        "model": active_llm_model(),
+        "api_key_configured": bool(OPENROUTER_API_KEY),
+        "config_auth_required": bool(TRIAGE_CONFIG_TOKEN),
+    }
+
+
+@app.post("/api/config/llm")
+async def save_llm_configuration(payload: OpenRouterConfigPayload, request: Request):
+    _require_config_token(request)
+    api_key = payload.api_key.strip()
+    model = payload.model.strip()
+    if not api_key or not model:
+        raise HTTPException(status_code=422, detail="Enter an OpenRouter API key and model ID.")
+    if re.search(r"[\r\n\x00]", api_key + model):
+        raise HTTPException(status_code=422, detail="API key and model ID must not contain control characters.")
+
+    await verify_openrouter_settings(api_key, model)
+    with OPENROUTER_CONFIG_LOCK:
+        try:
+            _persist_openrouter_settings(api_key, model)
+        except OSError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="OpenRouter settings were verified but could not be saved.",
+            ) from exc
+        _apply_openrouter_settings(api_key, model)
+    return {
+        "status": "configured",
+        "endpoint": public_llm_endpoint(),
+        "model": SELECTED_LLM_MODEL,
+        "api_key_configured": True,
     }
 
 
@@ -1482,7 +1634,7 @@ def hitl_console():
     <div class="settings-grid">
       <div class="card">
         <div class="section-heading">
-          <div><div class="eyebrow">Inference</div><h2>Local / OpenAI-compatible LLM</h2></div>
+          <div><div class="eyebrow">Inference</div><h2>OpenRouter API</h2></div>
           <span id="llmConfigStatus" class="badge">Checking…</span>
         </div>
         <div class="config-row"><span class="muted">Endpoint type</span><strong id="llmEndpointType">—</strong></div>
@@ -1491,24 +1643,24 @@ def hitl_console():
         <div class="config-row"><span class="muted">Configured models</span><span id="llmModels" class="config-value">—</span></div>
         <div class="config-row"><span class="muted">Discovery</span><strong id="llmDiscoveryStatus">—</strong></div>
         <div style="margin-top:16px;">
-          <h3>Prepare local inference settings</h3>
-          <p class="muted">Enter a reachable OpenAI-compatible endpoint and model ID to generate environment settings. This page does not save or apply them.</p>
+          <h3>Connect OpenRouter</h3>
+          <p class="muted">Save and verify your OpenRouter API key and model. The settings take effect immediately and persist across container restarts.</p>
           <div class="config-form">
-            <label class="muted">Base URL
-              <input id="llmBaseUrlInput" type="url" placeholder="http://your-llm-host:11434/v1" />
+            <label class="muted">OpenRouter API key
+              <input id="openRouterApiKeyInput" type="password" autocomplete="new-password" placeholder="sk-or-v1-…" />
             </label>
             <label class="muted">Model ID
-              <input id="llmModelInput" type="text" placeholder="Your local model name" />
+              <input id="llmModelInput" type="text" value="openai/gpt-4o-mini" autocomplete="off" placeholder="provider/model-name" />
+            </label>
+            <label class="muted">Configuration token
+              <input id="llmConfigTokenInput" type="password" autocomplete="off" placeholder="Only required when configured by the administrator" />
             </label>
           </div>
           <div class="btn-row">
-            <button class="secondary" onclick="generateLlmConfig()">Generate settings</button>
-            <button class="secondary" onclick="copyLlmConfig()">Copy settings</button>
+            <button id="saveLlmConfigButton" onclick="saveLlmConfig()">Save &amp; verify OpenRouter</button>
           </div>
-          <pre id="llmConfigOutput">LLM_BASE_URL=http://your-llm-host:11434/v1
-LLM_MODEL=your-model-name</pre>
-          <p class="muted">Set these in the triage host environment, then recreate the container. Add <code>LLM_API_KEY</code> only if your model endpoint requires authentication. The URL must be reachable from inside the container.</p>
           <div id="configFeedback" class="muted" role="status"></div>
+          <p class="muted">The API key is stored in the triage data volume with owner-only file permissions and is never returned by the API. Configure <code>TRIAGE_CONFIG_TOKEN</code> in the root <code>.env</code> file to require a token before changing these settings.</p>
         </div>
       </div>
 
@@ -1608,6 +1760,9 @@ LLM_MODEL=your-model-name</pre>
       document.getElementById("llmAuthStatus").textContent =
         llm.authentication_configured ? "API key present (value hidden)" : "No API key (endpoint may allow local access)";
       document.getElementById("llmDiscoveryStatus").textContent = llm.discovery_status || "unknown";
+      if (llm.selected_model && document.activeElement !== document.getElementById("llmModelInput")) {
+        document.getElementById("llmModelInput").value = llm.selected_model;
+      }
       const models = llm.configured_models?.length
         ? llm.configured_models
         : llm.available_models || [];
@@ -1636,31 +1791,34 @@ LLM_MODEL=your-model-name</pre>
       });
     }
 
-    function generateLlmConfig() {
+    async function saveLlmConfig() {
       const feedback = document.getElementById("configFeedback");
-      const baseUrl = document.getElementById("llmBaseUrlInput").value.trim().replace(/\\/+$/, "");
+      const apiKeyInput = document.getElementById("openRouterApiKeyInput");
       const model = document.getElementById("llmModelInput").value.trim();
+      const button = document.getElementById("saveLlmConfigButton");
       try {
-        const parsed = new URL(baseUrl);
-        if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
-          throw new Error("Use an http(s) base URL without credentials, query parameters, or fragments.");
-        }
-        if (!model || /[\\r\\n]/.test(model)) throw new Error("Enter a model ID on one line.");
-        document.getElementById("llmConfigOutput").textContent =
-          `LLM_BASE_URL=${baseUrl}\nLLM_MODEL=${model}`;
-        feedback.textContent = "Settings generated. Add them to the triage host environment and recreate the container to apply.";
+        if (!apiKeyInput.value.trim()) throw new Error("Enter your OpenRouter API key.");
+        if (!model || /[\\r\\n]/.test(model)) throw new Error("Enter a valid OpenRouter model ID.");
+        button.disabled = true;
+        feedback.textContent = "Checking the API key and model with OpenRouter…";
+        const headers = { "Content-Type": "application/json" };
+        const configToken = document.getElementById("llmConfigTokenInput").value;
+        if (configToken) headers.Authorization = `Bearer ${configToken}`;
+        const response = await fetch("/api/config/llm", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ api_key: apiKeyInput.value.trim(), model }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.detail || `Configuration failed (HTTP ${response.status}).`);
+        apiKeyInput.value = "";
+        document.getElementById("llmConfigTokenInput").value = "";
+        feedback.textContent = `OpenRouter verified and saved. ${result.model} is active now.`;
+        await checkHealth();
       } catch (error) {
-        feedback.textContent = error.message;
-      }
-    }
-
-    async function copyLlmConfig() {
-      const feedback = document.getElementById("configFeedback");
-      try {
-        await navigator.clipboard.writeText(document.getElementById("llmConfigOutput").textContent);
-        feedback.textContent = "Environment settings copied.";
-      } catch (error) {
-        feedback.textContent = "Clipboard access is unavailable. Select and copy the settings shown.";
+        feedback.textContent = error.message || "Unable to save OpenRouter settings.";
+      } finally {
+        button.disabled = false;
       }
     }
 

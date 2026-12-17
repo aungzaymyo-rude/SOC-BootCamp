@@ -1,0 +1,4 @@
+Nov 12 03:11:01 web01 sshd[4410]: Failed password for invalid user admin from 203.0.113.55 port 51204 ssh2
+Nov 12 03:11:04 web01 sshd[4411]: Failed password for jdoe from 203.0.113.55 port 51208 ssh2
+Nov 12 03:11:08 web01 sshd[4412]: Accepted password for jdoe from 203.0.113.55 port 51212 ssh2
+Nov 12 03:12:15 web01 useradd[4490]: new user: name=svc_backup, UID=1001, GID=0, home=/tmp/.svc, shell=/bin/bash

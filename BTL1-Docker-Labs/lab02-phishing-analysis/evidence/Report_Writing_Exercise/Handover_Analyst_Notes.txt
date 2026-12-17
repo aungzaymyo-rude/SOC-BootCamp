@@ -1,0 +1,14 @@
+=== SOC SHIFT HANDOVER NOTES (WRITE A FORMAL 5-PART PHISHING REPORT) ===
+Email reported by: markus.parker@cerulean.local
+From: "Outlook Web Security" <outlook-alerts-2026@gmail.com>
+Subject: Action Required: Mailbox Storage 99% Full
+Date: 2026-11-14 10:12:04 UTC
+Sending IP: 209.85.220.41 (rDNS: mail-sor-f41.google.com - legitimate Gmail relay!)
+Embedded URL: https://ceru1ean-webmail-login.invalid/owa/auth.php?user=markus.parker
+WHOIS check on root domain ceru1ean-webmail-login.invalid: Registered 3 days ago, blank homepage on URL2PNG.
+VirusTotal URL: 4/90 vendors flagged Phishing.
+Email Gateway check: Delivered to 3 internal users; 0 replies.
+SIEM/Web Proxy check: 0 users clicked the URL.
+
+TASK: Write a sanitized (defanged!) 5-part SOC Phishing Report.
+TRAP CHECK: Do NOT block @gmail.com or Google's IP 209.85.220.41! Block only the specific sender mailbox + full proxy domain block on ceru1ean-webmail-login[.]invalid!

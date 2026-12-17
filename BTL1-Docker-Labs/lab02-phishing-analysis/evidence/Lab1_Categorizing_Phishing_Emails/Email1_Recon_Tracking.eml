@@ -1,0 +1,24 @@
+Content-Type: multipart/alternative;
+ boundary="===============7946941627234941943=="
+MIME-Version: 1.0
+From: Account Audit <audit-check@promo-metrics.invalid>
+To: lily.smith@cerulean.local
+Subject: Quick confirmation needed ASAP
+Date: Mon, 09 Nov 2026 09:14:22 +0000
+Message-ID: <recon-001@promo-metrics.invalid>
+X-Sender-IP: 198.51.100.44
+Received: from mail.promo-metrics.invalid ([198.51.100.44]) by
+ mx1.cerulean.local with ESMTP; Mon, 09 Nov 2026 09:14:22 +0000
+
+--===============7946941627234941943==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PHA+SGkgTGlseSw8L3A+PHA+QXJlIHlvdSBzdGlsbCB0aGUgcmlnaHQgcG9p
+bnQgb2YgY29udGFjdCBmb3IgUTQgdmVuZG9yIG9uYm9hcmRpbmc/IFBsZWFzZSByZXBseSBBU0FQ
+LjwvcD48aW1nIHNyYz0iaHR0cDovL2xvY2FsaG9zdDo4ODg4L3BpeGVsL3RyYWNrLmdpZj91PWxp
+bHkuc21pdGgiIHdpZHRoPSIxIiBoZWlnaHQ9IjEiIHN0eWxlPSJkaXNwbGF5Om5vbmU7IiAvPjwv
+Ym9keT48L2h0bWw+
+
+--===============7946941627234941943==--

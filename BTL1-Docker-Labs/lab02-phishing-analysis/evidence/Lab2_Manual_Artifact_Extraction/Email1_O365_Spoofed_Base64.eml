@@ -1,0 +1,17 @@
+Received: from mta-relay09.rogue-mail-host.invalid ([203.0.113.77])
+        by mx1.cerulean.local with ESMTP id 99812A; Tue, 10 Nov 2026 14:22:08 +0000
+Authentication-Results: mx1.cerulean.local; spf=fail (sender IP is 203.0.113.77)
+        smtp.mailfrom=bounce@rogue-mail-host.invalid; dkim=none; dmarc=fail action=none header.from=cerulean.local
+X-Originating-IP: 203.0.113.77
+From: "IT ServiceDesk" <servicedesk@cerulean.local>
+Reply-To: helpdesk-recovery88@freemail-drop.invalid
+Return-Path: <bounce@rogue-mail-host.invalid>
+To: lily.smith@cerulean.local
+Subject: [ACTION REQUIRED] Password Expiration Warning #4821
+Date: Tue, 10 Nov 2026 14:22:05 +0000
+Message-ID: <harv-002@rogue-mail-host.invalid>
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHkgc3R5bGU9ImZvbnQtZmFtaWx5OkFyaWFsLHNhbnMtc2VyaWY7Ij48dGFibGUgc3R5bGU9ImJvcmRlcjoxcHggc29saWQgI2Q5NTM0ZjtwYWRkaW5nOjE2cHg7Ij48dHI+PHRkPjxoMiBzdHlsZT0iY29sb3I6I2Q5NTM0ZjsiPlVSR0VOVDogQ29ycG9yYXRlIE1haWxib3ggU3VzcGVuc2lvbiBOb3RpY2U8L2gyPjwvdGQ+PC90cj48dHI+PHRkPkRlYXIgTGlseSBTbWl0aCw8YnI+PGJyPk11bHRpcGxlIGZhaWxlZCBzaWduLWlucyB3ZXJlIGRldGVjdGVkIG9uIHlvdXIgYWNjb3VudC4gVmVyaWZ5IHlvdXIgcGFzc3dvcmQgd2l0aGluIDxiPjIgaG91cnM8L2I+IG9yIGFjY2VzcyB3aWxsIGJlIHJldm9rZWQuPGJyPjxicj48YSBocmVmPSJodHRwOi8vbG9jYWxob3N0Ojg4ODgvci8zeEFtUGxFIiBzdHlsZT0iYmFja2dyb3VuZDojMDA3OGQ0O2NvbG9yOiNmZmY7cGFkZGluZzoxMHB4IDE4cHg7dGV4dC1kZWNvcmF0aW9uOm5vbmU7Ij5WZXJpZnkgQWNjb3VudCBJbW1lZGlhdGVseTwvYT48YnI+PGJyPklUIEhlbHBkZXNrIFNlY3VyaXR5IFRlYW08L3RkPjwvdHI+PC90YWJsZT48L2JvZHk+PC9odG1sPg==

@@ -1,6 +1,6 @@
 # PhishTool Gateway
 
-Deterministic email and observable analysis with a FastAPI sync API and Redis-backed queue. No language model runs in this service. The gateway is the only container attached to both networks; Redis and the example agent have no WAN route.
+Deterministic email and observable analysis with a FastAPI sync API and Redis-backed queue. No language model runs in this service. PhishTool performs external reputation and DNS/WHOIS lookups; triage-agent also has egress for OpenRouter when configured. Redis, Splunk-Light, and the example agent remain on the internal network only.
 
 Run commands from the repository root.
 

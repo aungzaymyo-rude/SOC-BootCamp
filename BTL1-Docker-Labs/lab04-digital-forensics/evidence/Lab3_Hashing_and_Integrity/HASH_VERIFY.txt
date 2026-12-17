@@ -1,0 +1,4 @@
+tastypancakes.jpg MD5    : 9815475766e5912b7eda3c3beac643fa
+tastypancakes.jpg SHA1   : 0a71d40a028eca7e67013fb366bb9d8a47528e12
+tastypancakes.jpg SHA256 : 0dc55240f3ad53169fddef824091c46800161bd016b3aed3ee942f4cdb02562b
+Challenge Hash (MD5 of a single lowercase fruit word): 1f3870be274f6c49b3e31a0c6728957f

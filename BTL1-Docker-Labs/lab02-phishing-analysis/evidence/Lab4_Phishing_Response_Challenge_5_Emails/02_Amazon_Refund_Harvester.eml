@@ -1,0 +1,24 @@
+Content-Type: multipart/alternative;
+ boundary="===============2590514981907034406=="
+MIME-Version: 1.0
+Received: from relay-eu3.amaz0n-billing-verify.invalid ([198.51.100.214]) by
+ mx1.cerulean.local; Tue, 10 Nov 2026 18:12:04 +0000
+Authentication-Results: mx1.cerulean.local; spf=none; dkim=none; dmarc=none
+X-Sender-IP: 198.51.100.214
+From: "Amazon Account Security" <no-reply@amaz0n-billing-verify.invalid>
+To: lily.smith@cerulean.local
+Subject: Order #404-8821920 Refund Pending Verification
+Date: Tue, 10 Nov 2026 18:12:00 +0000
+
+--===============2590514981907034406==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PGgzPkFtYXpvbiBCaWxsaW5nIFN1cHBvcnQ8L2gzPjxwPllvdXIgcmVmdW5k
+IG9mICQxODkuOTkgY2Fubm90IGJlIHByb2Nlc3NlZCB1bnRpbCB5b3UgY29uZmlybSB5b3VyIHBh
+eW1lbnQgY2FyZC48L3A+PGEgaHJlZj0iaHR0cDovL2FtYXowbi1iaWxsaW5nLXZlcmlmeS5pbnZh
+bGlkL2hnYXNkZi9yZWZ1bmQucGhwP2VtYWlsPWxpbHkuc21pdGhAY2VydWxlYW4ubG9jYWwiPkNv
+bmZpcm0gUmVmdW5kIERldGFpbHM8L2E+PC9ib2R5PjwvaHRtbD4=
+
+--===============2590514981907034406==--

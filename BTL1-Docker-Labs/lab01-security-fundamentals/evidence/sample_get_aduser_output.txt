@@ -1,0 +1,15 @@
+PS C:\Users\Analyst> Get-ADUser -Identity "servicee.backup" -Properties *
+
+DistinguishedName     : CN=Servicee Backup,CN=Users,DC=cerulean,DC=local
+Enabled               : True
+GivenName             : Servicee
+LastLogonDate         : 11/10/2026 03:14:22 AM
+LockedOut             : False
+MemberOf              : {CN=SG-IT-FullAccess-Global,OU=SecurityGroups,DC=cerulean,DC=local, CN=Domain Admins,CN=Users,DC=cerulean,DC=local}
+Modified              : 11/10/2026 03:14:05 AM
+Name                  : Servicee Backup
+PasswordExpired       : False
+PasswordLastSet       : 11/10/2026 03:14:02 AM
+PasswordNeverExpires  : True
+SamAccountName        : servicee.backup
+SID                   : S-1-5-21-381992735-2027095096-2530479061-1099

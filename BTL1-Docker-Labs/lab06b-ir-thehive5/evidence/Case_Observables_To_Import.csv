@@ -1,0 +1,6 @@
+case,dataType,data,tlp,pap,ioc,description
+Case1_Phishing,ip,203.0.113.77,2,2,true,Sending server IP (X-Originating-IP)
+Case1_Phishing,mail,helpdesk-recovery88@freemail-drop.invalid,2,2,true,Attacker Reply-To address
+Case1_Phishing,domain,rogue-mail-host.invalid,2,2,true,Spoofing MTA domain
+Case2_Malware,ip,203.0.113.77,2,2,true,SHARED IOC - triggers TheHive Related Cases link!
+Case2_Malware,hash,7A4B9F2E8C1D3A5B6E9F0A1B2C3D4E5F6A7B8C9D0E1F2A3B4C5D6E7F8A9B0C1D,2,2,true,Masquerading osk.exe SHA256

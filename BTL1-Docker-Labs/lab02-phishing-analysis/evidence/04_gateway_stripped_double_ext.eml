@@ -1,0 +1,35 @@
+Content-Type: multipart/mixed; boundary="===============4599828072245318496=="
+MIME-Version: 1.0
+Received: from smtp-uk-node12.tax-refund-alert.invalid ([203.0.113.199]) by
+ mx1.cerulean.local with ESMTPS; Thu, 12 Nov 2026 16:40:12 +0000
+Authentication-Results: mx1.cerulean.local;
+ spf=none smtp.mailfrom=refunds@tax-refund-alert.invalid; dkim=none;
+ dmarc=none
+X-Sender-IP: 203.0.113.199
+From: "HMRC Tax Office" <refunds@tax-refund-alert.invalid>
+To: lily.smith@cerulean.local
+Subject: Tax Refund Eligible - Reference UK-88412
+Date: Thu, 12 Nov 2026 16:40:09 +0000
+Message-ID: <mal-004@tax-refund-alert.invalid>
+
+--===============4599828072245318496==
+Content-Type: text/plain; charset="us-ascii"
+MIME-Version: 1.0
+Content-Transfer-Encoding: 7bit
+
+You are eligible for a tax refund of 412.50 GBP. Open the attached receipt immediately to claim.
+--===============4599828072245318496==
+Content-Type: text/plain
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="MALICIOUS_ATTACHMENT_REMOVED.txt"
+
+PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09
+CkVNQUlMIEdBVEVXQVkgU0VDVVJJVFkgTk9USUNFCkEgbWFsaWNpb3VzIGV4ZWN1dGFibGUgYXR0
+YWNobWVudCB3YXMgc3RyaXBwZWQgYnkgRU9QLgpPcmlnaW5hbCBGaWxlbmFtZSA6IFRheF9SZWZ1
+bmRfUmVjZWlwdF8yMDI2LnBkZi5leGUKT3JpZ2luYWwgU0hBMjU2ICAgOiA1Y2Y2YzA5OTA0YjBj
+ZWUyZWYwNGM3NTI3MWM0MWIzMjczNDM0NmQyZjRkYThjNzU0Njg2ODAyYWRiMGZkNDIxCkFjdGlv
+biBUYWtlbiAgICAgIDogUXVhcmFudGluZWQKPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09
+PT09PT09PT09PT09PT09PT09PT09PT09PT09Cg==
+
+--===============4599828072245318496==--
