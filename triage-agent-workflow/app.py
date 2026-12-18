@@ -53,7 +53,7 @@ if _APP_DIR not in sys.path:
     sys.path.insert(0, _APP_DIR)
 from memory_store import MemoryStore  # noqa: E402
 from decision_agent import DecisionAgent, hitl_to_action_targets  # noqa: E402
-from research_monitor import ResearchMonitor, infer_dataset_ground_truth  # noqa: E402
+from research_monitor import ResearchMonitor, cluster_cases_to_incidents, infer_dataset_ground_truth  # noqa: E402
 
 RESEARCH_DB_PATH = os.getenv(
     "RESEARCH_DB_PATH",
@@ -319,12 +319,18 @@ def _persist_openrouter_settings(
 _load_openrouter_settings()
 
 
-AUTO_REACT_MODE = os.getenv("AUTO_REACT_MODE", "off").strip().lower()
-if AUTO_REACT_MODE not in {"off", "auto_escalate", "auto_verdict", "auto_all"}:
-    AUTO_REACT_MODE = "off"
-AUTO_REACT_MIN_CONFIDENCE = max(75, min(99, int(os.getenv("AUTO_REACT_MIN_CONFIDENCE", "85"))))
+_VALID_REACT_SEVS = ("HIGH", "MEDIUM", "LOW")
+_raw_react_mode = os.getenv("AUTO_REACT_MODE", "off").strip().lower()
+AUTO_REACT_MODE = "on" if _raw_react_mode in {"on", "true", "1", "auto_escalate", "auto_verdict", "auto_all"} else "off"
+AUTO_REACT_SEVERITIES: List[str] = [
+    s for s in (x.strip().upper() for x in os.getenv("AUTO_REACT_SEVERITIES", "HIGH,LOW").split(","))
+    if s in _VALID_REACT_SEVS
+] or ["HIGH", "LOW"]
 TRIAGE_PAUSED: bool = os.getenv("TRIAGE_PAUSED", "false").strip().lower() in {"1", "true", "yes"}
 TRIAGE_RUN_EVENT: Optional[asyncio.Event] = None
+_raw_ablation = os.getenv("TRIAGE_ABLATION", "B3").strip().upper()
+TRIAGE_ABLATION: str = _raw_ablation if _raw_ablation in {"B0", "B1", "B2", "B3"} else "B3"
+CONFORMAL_GATE_ENABLED: bool = os.getenv("CONFORMAL_GATE_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
 
 
 def _ensure_run_event() -> asyncio.Event:
@@ -337,7 +343,7 @@ def _ensure_run_event() -> asyncio.Event:
 
 
 def _load_runtime_config() -> None:
-    global TRIAGE_WORKERS, AUTO_REACT_MODE, AUTO_REACT_MIN_CONFIDENCE, TRIAGE_PAUSED
+    global TRIAGE_WORKERS, AUTO_REACT_MODE, AUTO_REACT_SEVERITIES, TRIAGE_PAUSED
     try:
         with open(RUNTIME_CONFIG_PATH, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -345,10 +351,13 @@ def _load_runtime_config() -> None:
             if isinstance(data.get("triage_workers"), int):
                 TRIAGE_WORKERS = max(1, min(MAX_TRIAGE_WORKERS, int(data["triage_workers"])))
             m = str(data.get("auto_react_mode") or "").strip().lower()
-            if m in {"off", "auto_escalate", "auto_verdict", "auto_all"}:
-                AUTO_REACT_MODE = m
-            if isinstance(data.get("auto_react_min_confidence"), int):
-                AUTO_REACT_MIN_CONFIDENCE = max(75, min(99, int(data["auto_react_min_confidence"])))
+            if m in {"on", "true", "1", "auto_escalate", "auto_verdict", "auto_all"}:
+                AUTO_REACT_MODE = "on"
+            elif m in {"off", "false", "0"}:
+                AUTO_REACT_MODE = "off"
+            if isinstance(data.get("auto_react_severities"), list):
+                sevs = [str(x).strip().upper() for x in data["auto_react_severities"] if str(x).strip().upper() in _VALID_REACT_SEVS]
+                AUTO_REACT_SEVERITIES = list(dict.fromkeys(sevs))
             if isinstance(data.get("triage_paused"), bool):
                 TRIAGE_PAUSED = bool(data["triage_paused"])
     except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError):
@@ -365,7 +374,7 @@ def _persist_runtime_config() -> None:
             json.dump({
                 "triage_workers": TRIAGE_WORKERS,
                 "auto_react_mode": AUTO_REACT_MODE,
-                "auto_react_min_confidence": AUTO_REACT_MIN_CONFIDENCE,
+                "auto_react_severities": AUTO_REACT_SEVERITIES,
                 "triage_paused": TRIAGE_PAUSED,
             }, fh)
         os.replace(tmp, RUNTIME_CONFIG_PATH)
@@ -629,6 +638,33 @@ PLAYBOOKS: List[Dict[str, Any]] = [
         ],
     },
     {
+        "id": "PB-011",
+        "name": "Cloud & Identity Telemetry Triage",
+        "status": "ACTIVE",
+        "mode": "AI-Agent Automated (ends at HITL handoff)",
+        "description": "AI-agent workflow for cloud control-plane and identity alerts (AWS CloudTrail, Azure Activity/Entra ID, M365, GCP Audit, Okta). Correlates authentication history, network connections, IdP user role/MFA/VIP status, CMDB asset criticality, ITSM change windows, and IOC reputation.",
+        "datasources": ["cloud", "aws", "cloudtrail", "azure", "entra", "m365", "gcp", "okta"],
+        "rules": ["Sigma Cloud & Identity Rules (AWS / Azure / M365 / Okta)"],
+        "mitre": ["T1078 - Valid Accounts", "T1098 - Account Manipulation", "T1550 - Use Alternate Auth Material", "T1562.008 - Disable Cloud Logs"],
+        "allowed_tools": [
+            "siem.search_events", "siem.dry_run_tune", "siem.get_logons",
+            "siem.get_network_connections", "siem.get_host_timeline",
+            "ioc.lookup", "vt.lookup_ioc", "ioc.store",
+            *_TWIN_COMMON_READ,
+        ],
+        "sla": "AI triage < 3 min",
+        "author": "SOC BootCamp",
+        "steps": [
+            {"order": 1, "name": "Agent Coordinator", "stage": "1. Ingest", "tool": "internal.coordinator", "lane": "read", "execution": "Automatic", "description": "Match PB-011 and extract cloud principal, user, source IP, service, and API event.", "on_error": "Mark case FAILED"},
+            {"order": 2, "name": "SIEM Context Lookup", "stage": "2.1 SIEM", "tool": "siem.search_events", "lane": "read", "execution": "via Gateway", "description": "Fetch 7-day history for the actor/host.", "on_error": "Continue"},
+            {"order": 3, "name": "Logon & Auth History", "stage": "2.2 Playbook", "tool": "siem.get_logons", "lane": "read", "execution": "Parallel · via Gateway", "description": "Inspect 48h sign-ins, failed logons, and MFA/privilege events.", "on_error": "Continue"},
+            {"order": 4, "name": "Network & Timeline", "stage": "2.2 Playbook", "tool": "siem.get_network_connections", "lane": "read", "execution": "Parallel · via Gateway", "description": "Correlate outbound/source IP activity and host/tenant timeline.", "on_error": "Continue"},
+            {"order": 5, "name": "IdP / CMDB / ITSM Context", "stage": "2.2 Playbook", "tool": "idp.get_user_context", "lane": "read", "execution": "Parallel · via Gateway", "description": "Check VIP/admin role, MFA status, asset criticality, and approved change windows.", "on_error": "Continue"},
+            {"order": 6, "name": "IOC DB & VT Lookup", "stage": "3.05 IOC DB", "tool": "ioc.lookup", "lane": "read", "execution": "via Gateway", "description": "Check source IPs/domains against Custom IOC DB and VirusTotal.", "on_error": "Continue"},
+            {"order": 7, "name": "LLM Reasoning & Store IOC", "stage": "4. LLM", "tool": "openrouter.free_pool", "lane": "reasoning", "execution": "Automatic", "description": "Emit calibrated verdict & tuning draft; store confirmed IOCs as PROVISIONAL.", "on_error": "Fallback"},
+        ],
+    },
+    {
         "id": "PB-003",
         "name": "Generic SIEM Alert Triage (Fallback)",
         "status": "ACTIVE",
@@ -747,7 +783,9 @@ def match_playbook(alert: "AlertPayload") -> Dict[str, Any]:
     ):
         return _get_pb("PB-010")
 
-    # 3. Domain fallbacks: Linux -> PB-004, Windows/Process -> PB-002, else PB-003
+    # 3. Cloud & Identity -> PB-011; Linux -> PB-004; Windows/Process -> PB-002; else PB-003
+    if ds in {"cloud", "aws", "cloudtrail", "azure", "entra", "m365", "gcp", "okta"} or os_hint in {"aws", "azure", "m365", "gcp", "okta"} or any(bucket.startswith(p) for p in ("aws:", "azure:", "m365:", "gcp:", "okta:")):
+        return _get_pb("PB-011")
     if os_hint == "linux" or ds in {"linux", "auditd", "sysmon_linux", "linux_sysmon", "syslog"} or bucket.startswith("linux:"):
         return _get_pb("PB-004")
     if ds in {"sysmon", "endpoint", "process"} or os_hint == "windows" or bucket.startswith("windows:"):
@@ -2039,6 +2077,8 @@ async def run_process_playbook(alert: AlertPayload, case_id: str, playbook_id: s
         )
     if "itsm.lookup_ticket" in allowed and alert.trusted_ticket_id:
         task_map["ticket_context"] = gateway_invoke("itsm.lookup_ticket", case_id, {"ticket_id": alert.trusted_ticket_id}, playbook_id=playbook_id, timeout=5.0)
+    if playbook_id in {"PB-002", "PB-005", "PB-009"} and "edr.get_process_details" in allowed and host:
+        task_map["edr_process"] = gateway_invoke("edr.get_process_details", case_id, _with_ref({"host": host, "process_name": proc, "since_hours": 24}), playbook_id=playbook_id, timeout=5.0)
 
     keys = list(task_map.keys())
     results = await asyncio.gather(*(task_map[k] for k in keys)) if keys else []
@@ -3206,22 +3246,36 @@ def delete_single_case(case_id: str):
 
 
 class AutoReactConfigPayload(BaseModel):
-    mode: Literal["off", "auto_escalate", "auto_verdict", "auto_all"]
-    min_confidence: int = Field(default=85, ge=75, le=99)
+    enabled: Optional[bool] = None
+    mode: Optional[str] = None
+    severities: Optional[List[Literal["HIGH", "MEDIUM", "LOW"]]] = None
 
 
 @app.get("/api/config/autoreact")
 def get_autoreact_config():
-    return {"mode": AUTO_REACT_MODE, "min_confidence": AUTO_REACT_MIN_CONFIDENCE}
+    return {
+        "enabled": AUTO_REACT_MODE == "on",
+        "mode": AUTO_REACT_MODE,
+        "severities": list(AUTO_REACT_SEVERITIES),
+    }
 
 
 @app.post("/api/config/autoreact", dependencies=[Depends(require_review_token)])
 def set_autoreact_config(payload: AutoReactConfigPayload):
-    global AUTO_REACT_MODE, AUTO_REACT_MIN_CONFIDENCE
-    AUTO_REACT_MODE = payload.mode
-    AUTO_REACT_MIN_CONFIDENCE = max(75, min(99, int(payload.min_confidence)))
+    global AUTO_REACT_MODE, AUTO_REACT_SEVERITIES
+    if payload.enabled is not None:
+        AUTO_REACT_MODE = "on" if payload.enabled else "off"
+    elif payload.mode is not None:
+        AUTO_REACT_MODE = "on" if payload.mode.strip().lower() in {"on", "true", "1", "auto_escalate", "auto_verdict", "auto_all"} else "off"
+    if payload.severities is not None:
+        AUTO_REACT_SEVERITIES = list(dict.fromkeys(s for s in payload.severities if s in _VALID_REACT_SEVS))
     _persist_runtime_config()
-    return {"status": "ok", "mode": AUTO_REACT_MODE, "min_confidence": AUTO_REACT_MIN_CONFIDENCE}
+    return {
+        "status": "ok",
+        "enabled": AUTO_REACT_MODE == "on",
+        "mode": AUTO_REACT_MODE,
+        "severities": list(AUTO_REACT_SEVERITIES),
+    }
 
 
 @app.get("/api/config/workers")
@@ -3345,6 +3399,61 @@ class SnapshotPayload(BaseModel):
     tag: str = Field(default="", max_length=120)
     notes: str = Field(default="", max_length=500)
     source: str = Field(default="all", max_length=40)
+
+
+class AblationConfigPayload(BaseModel):
+    ablation: Optional[Literal["B0", "B1", "B2", "B3"]] = None
+    memory_mode: Optional[Literal["M0", "M1", "M2"]] = None
+    conformal_gate: Optional[bool] = None
+
+
+@app.get("/api/config/ablation")
+def get_ablation_config():
+    return {
+        "ablation": TRIAGE_ABLATION,
+        "memory_mode": MEMORY_STORE.mode,
+        "conformal_gate": CONFORMAL_GATE_ENABLED,
+    }
+
+
+@app.post("/api/config/ablation", dependencies=[Depends(require_review_token)])
+def set_ablation_config(payload: AblationConfigPayload):
+    global TRIAGE_ABLATION, CONFORMAL_GATE_ENABLED
+    if payload.ablation is not None:
+        TRIAGE_ABLATION = payload.ablation
+    if payload.memory_mode is not None:
+        MEMORY_STORE.mode = payload.memory_mode
+    if payload.conformal_gate is not None:
+        CONFORMAL_GATE_ENABLED = bool(payload.conformal_gate)
+    return {
+        "status": "ok",
+        "ablation": TRIAGE_ABLATION,
+        "memory_mode": MEMORY_STORE.mode,
+        "conformal_gate": CONFORMAL_GATE_ENABLED,
+    }
+
+
+@app.get("/api/research/conformal")
+def get_research_conformal(source: str = "all", alpha: float = 0.05, min_n: int = 20, threshold: float = 0.95, _: None = Depends(require_review_token)):
+    with CASES_LOCK:
+        cases = list(CASES_DB.values())
+    return RESEARCH_MONITOR.compute_conformal_gate(
+        cases, alpha=alpha, min_n=min_n, threshold=threshold, source_filter=None if source == "all" else source
+    )
+
+
+@app.get("/api/incidents")
+def get_clustered_incidents(window_minutes: int = 60, _: None = Depends(require_review_token)):
+    with CASES_LOCK:
+        cases = list(CASES_DB.values())
+    incidents = cluster_cases_to_incidents(cases, window_minutes=max(1, min(1440, window_minutes)))
+    return {
+        "window_minutes": window_minutes,
+        "total_cases": len(cases),
+        "total_incidents": len(incidents),
+        "reduction_ratio": round(1.0 - (len(incidents) / len(cases)), 4) if cases else 0.0,
+        "incidents": incidents,
+    }
 
 
 @app.get("/api/research/metrics")
@@ -3847,9 +3956,13 @@ def _review_case_locked(case_id: str, payload: HumanDecisionPayload):
         ai_scores = dr.get("scores") or {}
         ai_top = str(dr.get("primary_action") or "")
         hitl_actions = hitl_to_action_targets(payload.decision, ai_scale)
-        is_override = (payload.decision == "escalated_override") or (
-            ai_top == "VERDICT_CLOSE" and hitl_actions.get("ESCALATE_IR") == 1
-        )
+        # Override = genuine disagreement with AI verdict/recommendation (not agreeing with ESCALATE_IR)
+        if payload.decision == "escalated_override":
+            is_override = (ai_scale == "BENIGN") or (ai_top in {"VERDICT_CLOSE", "TUNE_RULE"})
+        elif payload.decision in {"approved_all", "approved_verdict_only"}:
+            is_override = (ai_top == "ESCALATE_IR" and ai_scale == "SUSPICIOUS" and payload.decision == "approved_all")
+        else:
+            is_override = False
         verified = not _is_excluded_closure(payload.analyst_notes or "")
         MEMORY_STORE.record_decision(
             case_id=case_id,
@@ -4127,7 +4240,11 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
         started_at=s21_started,
         current_step="Querying Splunk-Light SIEM history",
     )
-    siem_context = await query_splunk_context(alert, case_id=case_id, playbook_id=pb_id)
+    siem_context = (
+        {"status": "skipped_ablation_b0", "events": [], "active_rules": []}
+        if TRIAGE_ABLATION == "B0"
+        else await query_splunk_context(alert, case_id=case_id, playbook_id=pb_id)
+    )
     content_out["siem_context"] = siem_context
     with CASES_LOCK:
         CASES_DB[case_id]["siem_context"] = siem_context
@@ -4148,8 +4265,8 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
         duration_ms=round((time.perf_counter() - s21_t0) * 1000, 1),
     )
 
-    # 2.2 Specialized Technical Playbook Tools (PB-002, PB-004..PB-010, via Tool Vault Gateway)
-    if matched_pb["id"] in {"PB-002", "PB-004", "PB-005", "PB-006", "PB-007", "PB-008", "PB-009", "PB-010"}:
+    # 2.2 Specialized Technical Playbook Tools (PB-002, PB-004..PB-011, via Tool Vault Gateway)
+    if TRIAGE_ABLATION != "B0" and matched_pb["id"] in {"PB-002", "PB-004", "PB-005", "PB-006", "PB-007", "PB-008", "PB-009", "PB-010", "PB-011"}:
         pb_label = f"2.2 {matched_pb['id']} Playbook Tools"
         s22_t0 = time.perf_counter()
         s22_started = datetime.now(timezone.utc).isoformat()
@@ -4193,7 +4310,7 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
 
     # 3. PhishTool Queue Sub-Agent (PB-001 email only; blocked by PBAC for PB-002/PB-003)
     extra_iocs = playbook_context.get("extracted_network_iocs") if playbook_context.get("status") == "ok" else None
-    should_run_phish = pb_id == "PB-001"
+    should_run_phish = pb_id == "PB-001" and TRIAGE_ABLATION != "B0"
 
     if should_run_phish:
         s3_t0 = time.perf_counter()
@@ -4212,6 +4329,21 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
             current_step="Running PhishTool enrichment",
         )
         phishtool_context = await query_phishtool(alert, case_id=case_id, playbook_id=pb_id)
+        if TOOL_GATEWAY_URL:
+            sender_raw = str(_detail_field(alert.details, "sender", "from") or "").strip().strip("<>")
+            s_dom = sender_raw.rsplit("@", 1)[-1].lower() if "@" in sender_raw else ""
+            subj = str(_detail_field(alert.details, "subject") or "").strip()
+            if s_dom or subj:
+                camp_args: Dict[str, Any] = {"since_hours": 168}
+                if s_dom:
+                    camp_args["sender_domain"] = s_dom
+                if subj:
+                    camp_args["subject"] = subj[:160]
+                if alert.timestamp:
+                    camp_args["reference_time"] = str(alert.timestamp)[:100]
+                phishtool_context["campaign_check"] = await gateway_invoke(
+                    "mail.search_similar_campaign", case_id, camp_args, playbook_id=pb_id, timeout=5.0
+                )
         enrichment_out = (
             {"phishtool_report": phishtool_context["report"]}
             if phishtool_context.get("report")
@@ -4248,7 +4380,11 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
     # 3.05 Custom IOC Database Lookup (via Tool Vault Gateway, PBAC-enforced)
     s305_t0 = time.perf_counter()
     s305_started = datetime.now(timezone.utc).isoformat()
-    custom_ioc_context = await run_custom_ioc_lookup(alert, case_id, pb_id, extra_iocs=extra_iocs)
+    custom_ioc_context = (
+        {"status": "skipped_ablation_b0", "checked_count": 0, "hit_count": 0, "hits": [], "lookups": []}
+        if TRIAGE_ABLATION == "B0"
+        else await run_custom_ioc_lookup(alert, case_id, pb_id, extra_iocs=extra_iocs)
+    )
     with CASES_LOCK:
         CASES_DB[case_id]["custom_ioc_context"] = custom_ioc_context
     if custom_ioc_context.get("status") not in {"skipped_no_iocs", "skipped_gateway_not_configured"}:
@@ -4270,7 +4406,11 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
     # 3.1 VirusTotal IOC Reputation (via Tool Vault Gateway, PBAC-enforced)
     s31_t0 = time.perf_counter()
     s31_started = datetime.now(timezone.utc).isoformat()
-    vt_context = await run_vt_enrichment(alert, case_id, pb_id, extra_iocs=extra_iocs)
+    vt_context = (
+        {"status": "skipped_ablation_b0", "lookups": [], "checked_count": 0, "malicious_count": 0, "suspicious_count": 0}
+        if TRIAGE_ABLATION == "B0"
+        else await run_vt_enrichment(alert, case_id, pb_id, extra_iocs=extra_iocs)
+    )
     with CASES_LOCK:
         CASES_DB[case_id]["vt_context"] = vt_context
     if vt_context.get("status") not in {"skipped_no_iocs", "skipped_gateway_not_configured"}:
@@ -4588,6 +4728,10 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
         llm_used=llm_used,
         custom_ioc_context=custom_ioc_context,
     )
+    if TRIAGE_ABLATION in {"B0", "B1", "B2"}:
+        confidence_detail["caps_bypassed_ablation"] = TRIAGE_ABLATION
+        confidence_detail["confidence"] = confidence_detail.get("raw_confidence", confidence_detail["confidence"])
+        confidence_detail["capped"] = False
     structured_result["confidence"] = confidence_detail["confidence"]
     structured_result["confidence_detail"] = confidence_detail
     rule_tuning_obj = structured_result["rule_tuning"]
@@ -4716,37 +4860,39 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
                 )
         except Exception:
             pass
-        # Opt-in Auto-React policy (default OFF; auto-closed so it never poisons M2 memory)
-        if AUTO_REACT_MODE != "off" and case.get("hitl_status") == "PENDING_HUMAN_REVIEW":
+        # Opt-in severity-based Auto-React (default OFF; tagged auto-closed so M2 stays clean)
+        if AUTO_REACT_MODE == "on" and case.get("hitl_status") == "PENDING_HUMAN_REVIEW":
             try:
                 cd_cur = case.get("confidence_detail") or {}
                 dr_cur = case.get("decision_recommendation") or {}
-                scores = dr_cur.get("scores") or {}
                 scale = str(cd_cur.get("scale") or "").upper()
                 inds = cd_cur.get("malicious_indicators") or []
                 spoof = bool(cd_cur.get("spoofed_ticket_flag"))
-                thresh = AUTO_REACT_MIN_CONFIDENCE
+                sev = str(case.get("severity") or "MEDIUM").upper()
+                sev_key = "HIGH" if sev == "CRITICAL" else sev
                 chosen: Optional[str] = None
-                if not spoof:
-                    if AUTO_REACT_MODE in {"auto_escalate", "auto_all"} and int(scores.get("ESCALATE_IR") or 0) >= thresh:
+                if not spoof and sev_key in AUTO_REACT_SEVERITIES:
+                    if scale == "SUSPICIOUS" or inds:
                         chosen = "escalated_override"
-                    elif AUTO_REACT_MODE == "auto_all" and scale == "BENIGN" and not inds and int(scores.get("TUNE_RULE") or 0) >= max(85, thresh):
-                        chosen = "approved_all"
-                    elif AUTO_REACT_MODE in {"auto_verdict", "auto_all"} and scale == "BENIGN" and not inds and int(scores.get("VERDICT_CLOSE") or 0) >= max(85, thresh):
-                        chosen = "approved_verdict_only"
+                    elif scale == "BENIGN":
+                        if CONFORMAL_GATE_ENABLED:
+                            cg = RESEARCH_MONITOR.compute_conformal_gate(list(CASES_DB.values()))
+                            if cg.get("overall", {}).get("safe_to_auto_close"):
+                                chosen = "approved_verdict_only"
+                        else:
+                            chosen = "approved_verdict_only"
                 if chosen:
                     dr_mode_cur = str(dr_cur.get("mode") or "cold_start_prior")
                     model_cur = str(case.get("model_used") or "").strip() or "Deterministic (no LLM)"
-                    opinion_cur = str(dr_cur.get("opinion") or "").strip()
-                    reason_text = (f"{opinion_cur} · " if opinion_cur else "") + f"auto-closed by Auto-React ({AUTO_REACT_MODE}, threshold>={thresh}%, score={scores}). Excluded from verified memory training."
+                    reason_text = f"auto-closed by Auto-React (severity={sev})."
                     auto_payload = HumanDecisionPayload(
                         reviewer="VaultSOC Auto-React",
                         actor_type="auto_react",
-                        agent_name=f"VaultSOC Auto-React ({AUTO_REACT_MODE}) · DecisionAgent ({dr_mode_cur})",
+                        agent_name=f"VaultSOC Auto-React ({sev}) · DecisionAgent ({dr_mode_cur})",
                         model_name=model_cur,
                         decision=chosen,  # type: ignore[arg-type]
-                        analyst_notes=reason_text[:2000],
-                        decision_reason=reason_text[:2000],
+                        analyst_notes=reason_text,
+                        decision_reason=reason_text,
                     )
                     case = _review_case_locked(case_id, auto_payload)
             except Exception as exc:
@@ -6003,21 +6149,18 @@ def hitl_console():
           <div id="workerFeedback" class="muted" style="font-size:11.5px;margin-top:4px;"></div>
 
           <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
-            <h3>Autonomous Response (Auto-React)</h3>
-            <p class="muted" style="font-size:12px;margin:0 0 10px;">Optional policy-gated auto-action after triage completes. Default is <strong>OFF (HITL required)</strong>. Auto-reacted cases are tagged <code>auto-closed</code> and never poison verified memory; tuning still passes N3 dry-run safety checks.</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <select id="autoReactModeSel" class="ctrl" style="max-width:250px;">
-                <option value="off">OFF — Human Approval Required (Default)</option>
-                <option value="auto_escalate">Auto-Escalate High-Confidence Threats</option>
-                <option value="auto_verdict">Auto-Verdict Benign Only (0 indicators)</option>
-                <option value="auto_all">Full Auto-React (Escalate + Verdict + Tune)</option>
+            <h3 style="margin-bottom:8px;">Auto-React (by Severity)</h3>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+              <select id="autoReactEnabledSel" class="ctrl" style="width:96px;">
+                <option value="off">OFF</option>
+                <option value="on">ON</option>
               </select>
-              <label style="font-size:11.5px;color:var(--muted);">Min %
-                <input id="autoReactMinConf" class="ctrl" type="number" min="75" max="99" value="85" style="width:68px;margin-left:4px;" />
-              </label>
+              <label style="display:flex;align-items:center;gap:4px;font-size:12px;"><input id="arSevHigh" type="checkbox" checked /> HIGH</label>
+              <label style="display:flex;align-items:center;gap:4px;font-size:12px;"><input id="arSevMed" type="checkbox" /> MEDIUM</label>
+              <label style="display:flex;align-items:center;gap:4px;font-size:12px;"><input id="arSevLow" type="checkbox" checked /> LOW</label>
               <button class="btn btn-sm btn-primary" type="button" onclick="saveAutoReact()">Save</button>
+              <span id="autoReactFeedback" class="muted" style="font-size:11.5px;"></span>
             </div>
-            <div id="autoReactFeedback" class="muted" style="font-size:11.5px;margin-top:6px;"></div>
           </div>
 
           <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
@@ -7370,36 +7513,42 @@ def hitl_console():
       const r = await fetch("/api/config/autoreact");
       if (!r.ok) return;
       const d = await r.json();
-      const sel = document.getElementById("autoReactModeSel");
-      const inp = document.getElementById("autoReactMinConf");
-      if (sel && document.activeElement !== sel) sel.value = d.mode || "off";
-      if (inp && document.activeElement !== inp) inp.value = String(d.min_confidence ?? 85);
+      const on = Boolean(d.enabled || d.mode === "on");
+      const sevs = Array.isArray(d.severities) ? d.severities : [];
+      const sel = document.getElementById("autoReactEnabledSel");
+      if (sel && document.activeElement !== sel) sel.value = on ? "on" : "off";
+      const chH = document.getElementById("arSevHigh"); if (chH) chH.checked = sevs.includes("HIGH");
+      const chM = document.getElementById("arSevMed"); if (chM) chM.checked = sevs.includes("MEDIUM");
+      const chL = document.getElementById("arSevLow"); if (chL) chL.checked = sevs.includes("LOW");
       const b = document.getElementById("autoReactBadge");
       if (b) {
-        if (!d.mode || d.mode === "off") {
+        if (!on) {
           b.textContent = "React: OFF"; b.className = "status-chip";
         } else {
-          const lbl = d.mode === "auto_all" ? "ALL" : (d.mode === "auto_escalate" ? "ESCALATE" : "VERDICT");
-          b.textContent = `React: ${lbl} ≥${d.min_confidence}%`;
-          b.className = `status-chip ${d.mode === "auto_all" ? "disconnected" : "pending"}`;
+          b.textContent = sevs.length ? `React: ${sevs.join("/")}` : "React: ON (none)";
+          b.className = "status-chip pending";
         }
       }
     } catch (_) {}
   }
 
   async function saveAutoReact() {
-    const mode = document.getElementById("autoReactModeSel")?.value || "off";
-    const min_confidence = Number(document.getElementById("autoReactMinConf")?.value || 85);
+    const enabled = (document.getElementById("autoReactEnabledSel")?.value || "off") === "on";
+    const severities = [];
+    if (document.getElementById("arSevHigh")?.checked) severities.push("HIGH");
+    if (document.getElementById("arSevMed")?.checked) severities.push("MEDIUM");
+    if (document.getElementById("arSevLow")?.checked) severities.push("LOW");
     const fb = document.getElementById("autoReactFeedback");
     try {
-      const headers = { "Content-Type": "application/json" };
-      const tok = document.getElementById("reviewToken")?.value?.trim();
-      if (tok) headers["Authorization"] = `Bearer ${tok}`;
-      const r = await fetch("/api/config/autoreact", { method: "POST", headers, body: JSON.stringify({ mode, min_confidence }) });
+      const r = await fetch("/api/config/autoreact", {
+        method: "POST",
+        headers: reviewAuthHeaders("application/json"),
+        body: JSON.stringify({ enabled, severities }),
+      });
       if (!r.ok) throw new Error(await r.text());
       await loadAutoReact();
-      if (fb) fb.textContent = `Saved: mode=${mode}, min_confidence=${min_confidence}%`;
-    } catch (e) { if (fb) fb.textContent = `Save failed: ${e.message}`; }
+      if (fb) fb.textContent = enabled ? `ON (${severities.join(", ") || "none"})` : "OFF";
+    } catch (e) { if (fb) fb.textContent = `Failed: ${e.message}`; }
   }
   let triagePausedState = false;
   function updatePauseBtn(paused) {

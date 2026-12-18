@@ -64,7 +64,7 @@ KNOWN_GOOD_IOCS = {
 ENFORCE_PLAYBOOK_POLICY = os.getenv("ENFORCE_PLAYBOOK_POLICY", "false").strip().lower() in {"1", "true", "yes"}
 TOOL_GATEWAY_READ_TOKEN = os.getenv("TOOL_GATEWAY_READ_TOKEN", "").strip()
 TOOL_GATEWAY_WRITE_TOKEN = os.getenv("TOOL_GATEWAY_WRITE_TOKEN", "").strip()
-MAX_TOOL_CALLS_PER_CASE = max(1, min(100, int(os.getenv("MAX_TOOL_CALLS_PER_CASE", "20"))))
+MAX_TOOL_CALLS_PER_CASE = max(1, min(100, int(os.getenv("MAX_TOOL_CALLS_PER_CASE", "30"))))
 PHISHTOOL_POLL_TIMEOUT_SECONDS = max(1, min(300, int(os.getenv("PHISHTOOL_POLL_TIMEOUT_SECONDS", "180"))))
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
@@ -121,6 +121,11 @@ PLAYBOOK_TOOL_POLICY: dict[str, set[str]] = {
         "siem.get_logons", "siem.get_network_connections", "siem.get_host_timeline", "siem.get_process_prevalence",
         "vt.lookup_ioc", "ioc.lookup", "ioc.store",
     } | _TWIN_COMMON_READ | _TWIN_EDR_READ,
+    "PB-011": {
+        "siem.search_events", "siem.dry_run_tune", "siem.get_logons",
+        "siem.get_network_connections", "siem.get_host_timeline",
+        "vt.lookup_ioc", "ioc.lookup", "ioc.store",
+    } | _TWIN_COMMON_READ,
 }
 
 READ_ONLY_TOOL_CATALOG: list[dict[str, Any]] = [

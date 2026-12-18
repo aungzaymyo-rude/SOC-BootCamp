@@ -479,7 +479,7 @@ class HumanReviewTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         playbooks = res.json()["playbooks"]
         ids = [p["id"] for p in playbooks]
-        self.assertEqual(ids, ["PB-001", "PB-002", "PB-004", "PB-005", "PB-006", "PB-007", "PB-008", "PB-009", "PB-010", "PB-003"])
+        self.assertEqual(ids, ["PB-001", "PB-002", "PB-004", "PB-005", "PB-006", "PB-007", "PB-008", "PB-009", "PB-010", "PB-011", "PB-003"])
         for pb in playbooks:
             self.assertIsInstance(pb.get("allowed_tools"), list)
             self.assertGreater(len(pb["allowed_tools"]), 0)
@@ -857,6 +857,43 @@ class HumanReviewTests(unittest.TestCase):
             finally:
                 CASES_DB.pop("CASE-R1", None)
                 CASES_DB.pop("CASE-R2", None)
+
+    def test_n5_conformal_n6_clustering_pb011_and_ablation(self):
+        from research_monitor import clopper_pearson_lower, mcnemar_test
+
+        # PB-011 cloud routing
+        pb_cloud = triage_app.match_playbook(AlertPayload(datasource="cloudtrail", rule_name="AWS CloudTrail StopLogging", details={}))
+        self.assertEqual(pb_cloud["id"], "PB-011")
+
+        # N5 Clopper-Pearson exact lower bound (20/20 -> ~0.861, 60/60 -> >0.95)
+        self.assertAlmostEqual(clopper_pearson_lower(20, 20, alpha=0.05), 0.8609, places=3)
+        self.assertGreater(clopper_pearson_lower(60, 60, alpha=0.05), 0.95)
+        self.assertEqual(clopper_pearson_lower(0, 10, alpha=0.05), 0.0)
+
+        # McNemar sanity
+        mc = mcnemar_test([True, True, False], [True, False, False])
+        self.assertEqual(mc["b10_a_only"], 1)
+
+        # Ablation toggle endpoint
+        r = self.client.post("/api/config/ablation", json={"ablation": "B0", "memory_mode": "M0", "conformal_gate": True})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["ablation"], "B0")
+        self.assertEqual(triage_app.MEMORY_STORE.mode, "M0")
+        # Restore defaults
+        self.client.post("/api/config/ablation", json={"ablation": "B3", "memory_mode": "M2", "conformal_gate": False})
+
+        # N6 incident clustering groups two alerts on same host/user within 60m
+        now_iso = datetime.now(timezone.utc).isoformat()
+        CASES_DB["CASE-CL1"] = {"case_id": "CASE-CL1", "created_at": now_iso, "severity": "HIGH", "rule_name": "R1", "alert": {"details": {"host.name": "srv-9", "user.name": "bob"}}}
+        CASES_DB["CASE-CL2"] = {"case_id": "CASE-CL2", "created_at": now_iso, "severity": "MEDIUM", "rule_name": "R2", "alert": {"details": {"host.name": "srv-9", "user.name": "bob"}}}
+        try:
+            inc = self.client.get("/api/incidents?window_minutes=60").json()
+            matched = [x for x in inc["incidents"] if "srv-9" in x["hosts"]]
+            self.assertEqual(len(matched), 1)
+            self.assertEqual(matched[0]["alert_count"], 2)
+        finally:
+            CASES_DB.pop("CASE-CL1", None)
+            CASES_DB.pop("CASE-CL2", None)
 
 
 if __name__ == "__main__":

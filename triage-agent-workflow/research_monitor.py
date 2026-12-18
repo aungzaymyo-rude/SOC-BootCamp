@@ -14,6 +14,7 @@ import csv
 import io
 import json
 import math
+import random
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -704,3 +705,244 @@ class ResearchMonitor:
         for row in metrics["cases"]:
             w.writerow(row)
         return buf.getvalue()
+
+    def compute_conformal_gate(
+        self,
+        cases: Iterable[Dict[str, Any]],
+        *,
+        alpha: float = 0.05,
+        min_n: int = 20,
+        threshold: float = 0.95,
+        source_filter: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """N5: Clopper-Pearson 95% lower-bound auto-close gate on BENIGN predictions."""
+        gt_map = self.get_all_labels(source_filter=source_filter if source_filter in VALID_SOURCES else None)
+        bands = {"0-69": [0, 0], "70-89": [0, 0], "90-94": [0, 0], "95-97": [0, 0], "98-99": [0, 0]}
+        tot_k = tot_n = 0
+        for c in cases:
+            cid = str(c.get("case_id") or "")
+            gt = gt_map.get(cid)
+            if not gt:
+                continue
+            y = label_to_binary(gt["label"])
+            if y is None:
+                continue
+            pred_bin, _, _, _, _, final_conf, scale = _case_prediction(c)
+            if scale != "BENIGN" or pred_bin != 0:
+                continue
+            correct = 1 if y == 0 else 0
+            tot_n += 1
+            tot_k += correct
+            if final_conf < 70:
+                bk = "0-69"
+            elif final_conf < 90:
+                bk = "70-89"
+            elif final_conf < 95:
+                bk = "90-94"
+            elif final_conf < 98:
+                bk = "95-97"
+            else:
+                bk = "98-99"
+            bands[bk][0] += correct
+            bands[bk][1] += 1
+        out_bands: Dict[str, Any] = {}
+        for bk, (k, n) in bands.items():
+            lb = clopper_pearson_lower(k, n, alpha=alpha)
+            out_bands[bk] = {
+                "correct": k,
+                "n": n,
+                "observed_acc": _round_opt(_safe_div(k, n)),
+                "lower_bound": round(lb, 4) if lb is not None else None,
+                "safe_to_auto_close": bool(n >= min_n and lb is not None and lb >= threshold),
+            }
+        ov_lb = clopper_pearson_lower(tot_k, tot_n, alpha=alpha)
+        return {
+            "alpha": alpha,
+            "min_n": min_n,
+            "threshold": threshold,
+            "overall": {
+                "correct": tot_k,
+                "n": tot_n,
+                "observed_acc": _round_opt(_safe_div(tot_k, tot_n)),
+                "lower_bound": round(ov_lb, 4) if ov_lb is not None else None,
+                "safe_to_auto_close": bool(tot_n >= min_n and ov_lb is not None and ov_lb >= threshold),
+            },
+            "bands": out_bands,
+        }
+
+
+def _binom_tail_ge(k: int, n: int, p: float) -> float:
+    """Exact P(Bin(n, p) >= k) in log-space using math.lgamma."""
+    if k <= 0:
+        return 1.0
+    if k > n or p <= 0.0:
+        return 0.0
+    if p >= 1.0:
+        return 1.0
+    lp = math.log(p)
+    lq = math.log(1.0 - p)
+    lg_n1 = math.lgamma(n + 1)
+    total = 0.0
+    for i in range(k, n + 1):
+        term = lg_n1 - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * lp + (n - i) * lq
+        if term > -700:
+            total += math.exp(term)
+    return min(1.0, total)
+
+
+def clopper_pearson_lower(k: int, n: int, alpha: float = 0.05) -> Optional[float]:
+    """One-sided (1 - alpha) Clopper-Pearson lower confidence bound for binomial k/n."""
+    if n <= 0:
+        return None
+    if k <= 0:
+        return 0.0
+    lo, hi = 0.0, 1.0
+    for _ in range(45):
+        mid = (lo + hi) / 2.0
+        if _binom_tail_ge(k, n, mid) > alpha:
+            hi = mid
+        else:
+            lo = mid
+    return lo
+
+
+def mcnemar_test(a_correct: List[bool], b_correct: List[bool]) -> Dict[str, Any]:
+    """Paired McNemar's test (with Edwards continuity correction) for two models on the same alerts."""
+    b01 = b10 = 0
+    for a, b in zip(a_correct, b_correct):
+        if a and not b:
+            b10 += 1
+        elif b and not a:
+            b01 += 1
+    disc = b01 + b10
+    if disc == 0:
+        return {"b10_a_only": 0, "b01_b_only": 0, "chi2": 0.0, "p_value": 1.0}
+    chi2 = (abs(b10 - b01) - 1.0) ** 2 / disc if abs(b10 - b01) > 0 else 0.0
+    p_val = math.erfc(math.sqrt(chi2 / 2.0))
+    return {"b10_a_only": b10, "b01_b_only": b01, "chi2": round(chi2, 4), "p_value": round(p_val, 6)}
+
+
+def bootstrap_ci(items: List[Any], metric_fn: Any, *, n_boot: int = 400, alpha: float = 0.05, seed: int = 42) -> Optional[Tuple[float, float]]:
+    """Non-parametric percentile bootstrap (1 - alpha) confidence interval."""
+    n = len(items)
+    if n < 2:
+        return None
+    rng = random.Random(seed)
+    vals: List[float] = []
+    for _ in range(n_boot):
+        sample = [items[rng.randrange(n)] for _ in range(n)]
+        v = metric_fn(sample)
+        if v is not None:
+            vals.append(float(v))
+    if len(vals) < 10:
+        return None
+    vals.sort()
+    lo = _percentile(vals, alpha / 2.0)
+    hi = _percentile(vals, 1.0 - alpha / 2.0)
+    return (round(lo, 4), round(hi, 4)) if (lo is not None and hi is not None) else None
+
+
+def _parse_iso(ts: Any) -> Optional[float]:
+    if not ts:
+        return None
+    try:
+        s = str(ts).strip().replace("Z", "+00:00")
+        return datetime.fromisoformat(s).timestamp()
+    except Exception:
+        return None
+
+
+_SEV_RANK = {"LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+
+
+def cluster_cases_to_incidents(cases: Iterable[Dict[str, Any]], *, window_minutes: int = 60) -> List[Dict[str, Any]]:
+    """N6: Group related alerts into kill-chain incidents by (host, entity) within a time window."""
+    win_sec = max(60, int(window_minutes) * 60)
+    enriched = []
+    for c in cases:
+        det = ((c.get("alert") or {}).get("details")) or {}
+        if not isinstance(det, dict):
+            det = {}
+        host = str(det.get("host.name") or det.get("host") or det.get("Computer") or det.get("Hostname") or "").strip().lower()
+        user = str(det.get("user.name") or det.get("User") or det.get("user") or "").strip().lower().rsplit("\\", 1)[-1]
+        pguid = str(det.get("ProcessGuid") or det.get("process.entity_id") or "").strip().lower()
+        proc = str(det.get("process.name") or det.get("Image") or det.get("comm") or "").strip().lower().replace("\\", "/").rsplit("/", 1)[-1]
+        ts = _parse_iso((c.get("alert") or {}).get("timestamp") or det.get("UtcTime") or c.get("created_at"))
+        keys = set()
+        if host and pguid:
+            keys.add(f"hp:{host}|{pguid}")
+        if host and user and user not in ("-", ""):
+            keys.add(f"hu:{host}|{user}")
+        if host and proc:
+            keys.add(f"hx:{host}|{proc}")
+        if not keys and host:
+            keys.add(f"h:{host}")
+        enriched.append((ts or 0.0, host, user, keys, c))
+    enriched.sort(key=lambda x: x[0])
+
+    clusters: List[Dict[str, Any]] = []
+    for ts, host, user, keys, c in enriched:
+        placed = None
+        for cl in reversed(clusters):
+            if ts and cl["end_ts"] and (ts - cl["end_ts"]) > win_sec:
+                continue
+            if keys and (keys & cl["keys"]):
+                placed = cl
+                break
+        if placed is None:
+            placed = {
+                "incident_id": f"INC-CL-{len(clusters)+1:04d}",
+                "start_ts": ts,
+                "end_ts": ts,
+                "keys": set(keys),
+                "hosts": set(),
+                "users": set(),
+                "rules": set(),
+                "techniques": set(),
+                "tactics": set(),
+                "max_sev": "LOW",
+                "cases": [],
+            }
+            clusters.append(placed)
+        placed["end_ts"] = max(placed["end_ts"], ts)
+        placed["keys"].update(keys)
+        if host:
+            placed["hosts"].add(host)
+        if user and user != "-":
+            placed["users"].add(user)
+        if c.get("rule_name"):
+            placed["rules"].add(str(c["rule_name"]))
+        det = ((c.get("alert") or {}).get("details")) or {}
+        if isinstance(det, dict):
+            if det.get("rule_mitre_technique"):
+                placed["techniques"].add(str(det["rule_mitre_technique"]))
+            if det.get("rule_mitre_tactic"):
+                placed["tactics"].add(str(det["rule_mitre_tactic"]))
+        sev = str(c.get("severity") or "MEDIUM").upper()
+        if _SEV_RANK.get(sev, 1) > _SEV_RANK.get(placed["max_sev"], 1):
+            placed["max_sev"] = sev
+        placed["cases"].append({
+            "case_id": c.get("case_id"),
+            "rule_name": c.get("rule_name"),
+            "playbook_id": c.get("playbook_id"),
+            "severity": sev,
+            "verdict": (c.get("structured_result") or {}).get("verdict"),
+            "hitl_status": c.get("hitl_status"),
+            "created_at": c.get("created_at"),
+        })
+
+    out = []
+    for cl in clusters:
+        out.append({
+            "incident_id": cl["incident_id"],
+            "alert_count": len(cl["cases"]),
+            "severity": cl["max_sev"],
+            "hosts": sorted(cl["hosts"]),
+            "users": sorted(cl["users"]),
+            "unique_rules": sorted(cl["rules"]),
+            "mitre_tactics": sorted(cl["tactics"]),
+            "mitre_techniques": sorted(cl["techniques"]),
+            "cases": cl["cases"],
+        })
+    out.sort(key=lambda x: (-x["alert_count"], -_SEV_RANK.get(x["severity"], 1)))
+    return out
