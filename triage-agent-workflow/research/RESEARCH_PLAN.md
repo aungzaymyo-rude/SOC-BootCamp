@@ -232,6 +232,7 @@ Compare ASR & clean utility across: **(S0)** No gateway (unrestricted tools) · 
 triage-agent-workflow/research/
 ├── RESEARCH_PLAN.md              # This plan (v2.1)
 ├── IMPLEMENTATION_PLAN.md        # File-level engineering roadmap (Linux + Sigma + N1–N3 + N9 + N10)
+├── EXPERIMENT_SCENARIOS.md       # Detailed 28-scenario isolated evaluation design & protocol (Paper §7)
 ├── LITERATURE_SEARCH_PROMPTS.md  # Scopus + Web search prompts & template
 ├── LITERATURE_REVIEW_REPORT.md   # Completed 62-paper review & gap report
 ├── references.bib                # 62 verified BibTeX entries (move to paper/ when drafting)

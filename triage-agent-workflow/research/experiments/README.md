@@ -1,5 +1,7 @@
 # VaultSOC Milestone 5 — Experiment Runbook
 
+> **Read first:** See [EXPERIMENT_SCENARIOS.md](../EXPERIMENT_SCENARIOS.md) for the full **28-scenario isolated evaluation design**, architecture diagrams, per-scenario 8-step lifecycle, artifact folder contract (`research/results/<SC-ID>/`), and Paper §7 mapping. Never mix two scenarios in one run.
+
 Run from `/workspaces/SOC-BootCamp/triage-agent-workflow/` with the Docker stack healthy (`:8000`, `:8020`, `:8089`).
 
 > **Tip:** Keep `REPLAY_CACHE_MODE=record` on your first ablation pass (then `replay`) and `ENFORCE_PLAYBOOK_POLICY=true` for reproducible runs.
