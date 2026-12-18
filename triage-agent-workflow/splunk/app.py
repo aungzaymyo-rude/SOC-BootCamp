@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hmac
+import io
 import json
 import os
 import re
 import sqlite3
+import sys
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -17,11 +20,30 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+try:
+    from log_normalizer import AuditdCorrelator, normalize_json_event, parse_text_line
+except Exception:  # pragma: no cover
+    AuditdCorrelator = None  # type: ignore
+    normalize_json_event = None  # type: ignore
+    parse_text_line = None  # type: ignore
+
+try:
+    from sigma_engine import SigmaEngine
+except Exception:  # pragma: no cover
+    SigmaEngine = None  # type: ignore
+
 DB_PATH = Path(os.getenv("SPLUNK_DB_PATH", "data/splunk_events.db"))
+SIGMA_PACK_PATH = Path(os.getenv("SIGMA_PACK_PATH", str(_HERE / "rules" / "sigma_pack.jsonl")))
+ENABLE_SIGMA_PACK = os.getenv("ENABLE_SIGMA_PACK", "true").strip().lower() not in {"0", "false", "no", "off"}
 MAX_EVENT_BYTES = 128 * 1024
 MAX_HEC_BODY_BYTES = 512 * 1024
-MAX_UPLOAD_BODY_BYTES = 5 * 1024 * 1024
-MAX_UPLOAD_EVENTS = 500
+MAX_UPLOAD_BODY_BYTES = 10 * 1024 * 1024
+MAX_UPLOAD_DECOMPRESSED_BYTES = 25 * 1024 * 1024
+MAX_UPLOAD_EVENTS = 2000
 MAX_SEARCH_LIMIT = 100
 MAX_TRIAGE_EVENTS = 25
 TRIAGE_AGENT_URL = os.getenv("TRIAGE_AGENT_URL", "http://triage-agent:8000/triage")
@@ -33,6 +55,67 @@ AUTO_FORWARD_INTERVAL_SECONDS = max(
 )
 _FORWARD_WAKE_EVENT: asyncio.Event | None = None
 _FORWARD_TASK: asyncio.Task[None] | None = None
+_AUTO_FORWARD_OVERRIDE: bool | None = None
+_SIGMA_ENGINE: Any = None
+_SIGMA_BY_NAME: dict[str, Any] = {}
+_SIGMA_NAME_BY_ID: dict[str, str] = {}
+_SIGMA_RAW_YAML: dict[str, str] = {}
+_SIGMA_LOADED: bool = False
+
+
+def _load_sigma_pack(*, force: bool = False) -> Any:
+    global _SIGMA_ENGINE, _SIGMA_BY_NAME, _SIGMA_NAME_BY_ID, _SIGMA_RAW_YAML, _SIGMA_LOADED
+    if _SIGMA_LOADED and not force:
+        return _SIGMA_ENGINE
+    _SIGMA_LOADED = True
+    _SIGMA_ENGINE = None
+    _SIGMA_BY_NAME = {}
+    _SIGMA_NAME_BY_ID = {}
+    _SIGMA_RAW_YAML = {}
+    if not ENABLE_SIGMA_PACK or SigmaEngine is None:
+        return None
+    pack_files: list[Path] = []
+    if SIGMA_PACK_PATH.is_file():
+        pack_files.append(SIGMA_PACK_PATH)
+        # Also load any sibling domain packs (e.g., email_sigma_pack.jsonl) when using the default rules/ dir
+        if SIGMA_PACK_PATH.name == "sigma_pack.jsonl" and SIGMA_PACK_PATH.parent.is_dir():
+            for extra in sorted(SIGMA_PACK_PATH.parent.glob("*_sigma_pack.jsonl")):
+                if extra != SIGMA_PACK_PATH:
+                    pack_files.append(extra)
+    if not pack_files:
+        return None
+    eng = SigmaEngine()
+    core_names = {r[0] for r in _default_rules()}
+    used_names = set(core_names)
+    try:
+        for pfile in pack_files:
+            with pfile.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    rec = json.loads(line)
+                    raw_yaml = rec.get("raw_yaml") or rec.get("raw_rule") or ""
+                    if not raw_yaml:
+                        continue
+                    rule = eng.add_yaml(
+                        raw_yaml,
+                        tactic_hint=str(rec.get("tactic") or rec.get("mitre_tactic_sheet") or ""),
+                        keep_raw=False,
+                    )
+                    if rule is None:
+                        continue
+                    display_name = rule.title.strip() or f"Sigma {rule.rule_id[:8]}"
+                    if display_name in used_names:
+                        display_name = f"{display_name} [{rule.rule_id[:8]}]"
+                    used_names.add(display_name)
+                    _SIGMA_BY_NAME[display_name] = rule
+                    _SIGMA_NAME_BY_ID[rule.rule_id] = display_name
+                    _SIGMA_RAW_YAML[display_name] = raw_yaml
+        _SIGMA_ENGINE = eng
+    except Exception:
+        _SIGMA_ENGINE = None
+    return _SIGMA_ENGINE
 
 EMAIL_RULE = "External Sender + Unusual TLD"
 PROCESS_RULE = "Uncommon Parent-Child Process Relationship"
@@ -122,6 +205,11 @@ class TuneRequest(BaseModel):
     case_id: str = Field(default="", max_length=200)
     reviewer: str = Field(default="SOC Analyst", max_length=200)
     analyst_notes: str = Field(default="", max_length=2000)
+    proposed_condition: str = Field(default="", max_length=4000)
+    force_override: bool = Field(default=False)
+
+
+class DryRunTuneRequest(BaseModel):
     proposed_condition: str = Field(default="", max_length=4000)
 
 
@@ -216,6 +304,13 @@ def init_db() -> None:
                 proposed_condition TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS sigma_rules_state (
+                rule_name TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                tuning_json TEXT NOT NULL DEFAULT '{"required_any":[],"exclusions":[]}',
+                proposed_condition TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS alerts (
                 alert_id TEXT PRIMARY KEY,
                 event_id INTEGER NOT NULL REFERENCES events(id),
@@ -238,6 +333,10 @@ def init_db() -> None:
                 actor TEXT NOT NULL,
                 details_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS app_config (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
         existing_alert_cols = {
@@ -258,6 +357,10 @@ def init_db() -> None:
                    VALUES (?, ?, 1, ?, '', ?)""",
                 (rule_name, description, json.dumps(tuning), _iso()),
             )
+        global _AUTO_FORWARD_OVERRIDE
+        cfg_row = connection.execute("SELECT value FROM app_config WHERE key='auto_forward_enabled'").fetchone()
+        if cfg_row is not None:
+            _AUTO_FORWARD_OVERRIDE = str(cfg_row["value"]).strip().lower() in {"1", "true", "yes"}
         count = connection.execute("SELECT COUNT(*) FROM events").fetchone()[0]
         if count == 0:
             samples = [
@@ -595,39 +698,64 @@ def _ingest(connection: sqlite3.Connection, payload: dict[str, Any]) -> dict[str
     event_id = int(cursor.lastrowid)
     alerts = []
     ev_dict = event if isinstance(event, dict) else {}
-    cmd_sig = _text(_first(ev_dict, "process.command_line", "command_line", "CommandLine", "ProcessCommandLine"), 120).lower()
+    cmd_sig = _text(_first(ev_dict, "process.command_line", "command_line", "CommandLine", "ProcessCommandLine", "proctitle"), 120).lower()
     time_bucket = event_time_iso[:16]  # minute bucket to dedup simultaneous EventID 1 + 4688
+    fired_names: set[str] = set()
+
+    def _emit_alert(rname: str) -> None:
+        if rname in fired_names:
+            return
+        if _get_event_code(ev_dict) in {"1", "4688"} and columns["process_name"]:
+            existing = connection.execute(
+                """SELECT a.details_json FROM alerts a JOIN events e ON e.id=a.event_id
+                   WHERE a.rule_name=? AND a.status='OPEN' AND e.host=? AND e.process_name=?
+                     AND substr(e.event_time, 1, 16)=?
+                   LIMIT 10""",
+                (rname, columns["host"], columns["process_name"], time_bucket),
+            ).fetchall()
+            if any((json.loads(r["details_json"]).get("cmd_sig") or "") == cmd_sig for r in existing):
+                return
+        alert_id = str(uuid.uuid4())
+        details = {
+            "event_id": event_id,
+            "host": columns["host"],
+            "sender": columns["sender"],
+            "process_name": columns["process_name"],
+            "parent_process": columns["parent_process"],
+            "cmd_sig": cmd_sig,
+        }
+        connection.execute(
+            """INSERT INTO alerts(alert_id, event_id, rule_name, status, details_json, created_at)
+               VALUES (?, ?, ?, 'OPEN', ?, ?)""",
+            (alert_id, event_id, rname, json.dumps(details), _iso()),
+        )
+        fired_names.add(rname)
+        alerts.append({"alert_id": alert_id, "rule_name": rname, "status": "OPEN"})
+
     for row in connection.execute("SELECT * FROM rules WHERE enabled=1"):
         tuning = json.loads(row["tuning_json"])
         if _detection_matches(row["rule_name"], payload, columns) and _match_tuning(
             row["rule_name"], ev_dict, tuning
         ):
-            # Dedup simultaneous Sysmon 1 + Security 4688 alerts for the same execution
-            if _get_event_code(ev_dict) in {"1", "4688"} and columns["process_name"]:
-                existing = connection.execute(
-                    """SELECT a.details_json FROM alerts a JOIN events e ON e.id=a.event_id
-                       WHERE a.rule_name=? AND a.status='OPEN' AND e.host=? AND e.process_name=?
-                         AND substr(e.event_time, 1, 16)=?
-                       LIMIT 10""",
-                    (row["rule_name"], columns["host"], columns["process_name"], time_bucket),
-                ).fetchall()
-                if any((json.loads(r["details_json"]).get("cmd_sig") or "") == cmd_sig for r in existing):
-                    continue
-            alert_id = str(uuid.uuid4())
-            details = {
-                "event_id": event_id,
-                "host": columns["host"],
-                "sender": columns["sender"],
-                "process_name": columns["process_name"],
-                "parent_process": columns["parent_process"],
-                "cmd_sig": cmd_sig,
-            }
-            connection.execute(
-                """INSERT INTO alerts(alert_id, event_id, rule_name, status, details_json, created_at)
-                   VALUES (?, ?, ?, 'OPEN', ?, ?)""",
-                (alert_id, event_id, row["rule_name"], json.dumps(details), _iso()),
-            )
-            alerts.append({"alert_id": alert_id, "rule_name": row["rule_name"], "status": "OPEN"})
+            _emit_alert(row["rule_name"])
+
+    # EventID-indexed Sigma pack evaluation (O(1) bucket dispatch)
+    if ENABLE_SIGMA_PACK and _SIGMA_ENGINE is not None and ev_dict and normalize_json_event is not None:
+        norm_ev = normalize_json_event(ev_dict, member_name=columns["source"])
+        for srule in _SIGMA_ENGINE.match_event(norm_ev):
+            sname = _SIGMA_NAME_BY_ID.get(srule.rule_id, srule.title)
+            if sname in fired_names:
+                continue
+            srow = connection.execute(
+                "SELECT enabled, tuning_json FROM sigma_rules_state WHERE rule_name=?",
+                (sname,),
+            ).fetchone()
+            if srow is not None and not srow["enabled"]:
+                continue
+            stuning = json.loads(srow["tuning_json"]) if srow is not None else {"required_any": [], "exclusions": []}
+            if _match_tuning(sname, ev_dict, stuning):
+                _emit_alert(sname)
+
     return {"event_id": event_id, "alerts": alerts}
 
 
@@ -660,6 +788,8 @@ async def _read_limited_body(request: Request, max_bytes: int = MAX_HEC_BODY_BYT
 
 
 def _auto_forward_enabled() -> bool:
+    if _AUTO_FORWARD_OVERRIDE is not None:
+        return bool(_AUTO_FORWARD_OVERRIDE)
     return os.getenv("AUTO_FORWARD_ALERTS", "false").strip().lower() in {"1", "true", "yes"}
 
 
@@ -679,6 +809,17 @@ def _notify_forwarder() -> None:
 
 
 def _parse_upload_payload(raw: bytes) -> list[dict[str, Any]]:
+    if raw[:2] == b"\x1f\x8b":
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+                raw = gz.read(MAX_UPLOAD_DECOMPRESSED_BYTES + 1)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid gzip archive: {exc}") from exc
+        if len(raw) > MAX_UPLOAD_DECOMPRESSED_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Decompressed dataset exceeds {MAX_UPLOAD_DECOMPRESSED_BYTES // (1024 * 1024)} MiB limit",
+            )
     text = raw.decode("utf-8", errors="replace").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Uploaded dataset is empty")
@@ -697,17 +838,29 @@ def _parse_upload_payload(raw: bytes) -> list[dict[str, Any]]:
             raise HTTPException(status_code=422, detail="Dataset JSON must be an object or array")
     except json.JSONDecodeError:
         items = []
+        correlator = AuditdCorrelator() if AuditdCorrelator is not None else None
         for idx, line in enumerate(text.splitlines(), start=1):
             stripped = line.strip()
-            if not stripped:
+            if not stripped or stripped.startswith("#"):
                 continue
-            try:
-                items.append(json.loads(stripped))
-            except json.JSONDecodeError as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid JSON/NDJSON at line {idx}: {exc.msg}",
-                ) from exc
+            if stripped.startswith("{"):
+                try:
+                    items.append(json.loads(stripped))
+                    continue
+                except json.JSONDecodeError as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Invalid JSON/NDJSON at line {idx}: {exc.msg}",
+                    ) from exc
+            if parse_text_line is not None and (stripped.startswith("<Event") or stripped.startswith("type=")):
+                rec = parse_text_line(stripped, correlator=correlator)
+                if rec is not None:
+                    items.append(rec)
+                    continue
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported log format at line {idx} (expected JSON/NDJSON, Sysmon XML, or auditd)",
+            )
 
     if not items:
         raise HTTPException(status_code=400, detail="No events found in uploaded dataset")
@@ -1075,7 +1228,75 @@ def _is_tuning_active(tuning: dict[str, Any]) -> bool:
     return bool(tuning.get("required_any") or tuning.get("exclusions"))
 
 
-def _rule_rows(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+def _core_os_product(datasource: str) -> str:
+    ds = (datasource or "").lower()
+    if ds == "email":
+        return "email"
+    if ds in {"linux", "auditd", "sysmon_linux", "syslog"}:
+        return "linux"
+    if ds == "zeek":
+        return "zeek"
+    return "windows"
+
+
+def _sigma_rule_dict(
+    sname: str,
+    srule: Any,
+    state_row: sqlite3.Row | None,
+    latest_tuned: dict[str, dict[str, Any]],
+    *,
+    include_yaml: bool = False,
+) -> dict[str, Any]:
+    tuning = json.loads(state_row["tuning_json"]) if state_row is not None else {"required_any": [], "exclusions": []}
+    enabled = bool(state_row["enabled"]) if state_row is not None else True
+    proposed = state_row["proposed_condition"] if state_row is not None else ""
+    updated_at = state_row["updated_at"] if state_row is not None else ""
+    is_tuned = _is_tuning_active(tuning)
+    meta = latest_tuned.get(sname, {}) if is_tuned else {}
+    ds = srule.service or srule.category or srule.product
+    if srule.product == "linux" and srule.service != "auditd":
+        ds = f"linux:{ds}" if ds != "linux" else "linux"
+    tech_str = ", ".join(srule.techniques[:4]) if srule.techniques else srule.tactic
+    out = {
+        "rule_id": f"SIGMA-{srule.rule_id[:8].upper()}",
+        "sigma_uuid": srule.rule_id,
+        "name": sname,
+        "description": srule.description[:320] + ("…" if len(srule.description) > 320 and not include_yaml else ""),
+        "severity": srule.level.upper(),
+        "datasource": ds,
+        "os_product": srule.product,
+        "origin": "sigma",
+        "mitre_tactic": srule.tactic,
+        "mitre_technique": tech_str,
+        "author": "SigmaHQ",
+        "enabled": enabled,
+        "tuning": tuning,
+        "is_tuned": is_tuned,
+        "proposed_condition": proposed,
+        "updated_at": updated_at,
+        "last_tuned_by": meta.get("actor", ""),
+        "last_case_id": meta.get("case_id", ""),
+        "last_tuned_at": meta.get("timestamp", ""),
+        "spl": "",
+        "sigma_yaml": "",
+    }
+    if include_yaml:
+        out["description"] = srule.description
+        out["sigma_yaml"] = _SIGMA_RAW_YAML.get(sname, "")
+        excl = " ".join(
+            f'NOT (process_name="{e.get("process_name","")}" command_line="*{e.get("command_line_contains","")}*")'
+            for e in (tuning.get("exclusions") or [])
+        )
+        out["spl"] = f'index=main product="{srule.product}" rule_name="{sname}"' + (f" {excl}" if excl else "")
+    return out
+
+
+def _rule_rows(
+    connection: sqlite3.Connection,
+    *,
+    include_sigma: bool = True,
+    include_yaml: bool = False,
+) -> list[dict[str, Any]]:
     rows = connection.execute("SELECT * FROM rules ORDER BY rule_name").fetchall()
     audit_rows = connection.execute(
         """SELECT target, actor, timestamp, details_json
@@ -1117,6 +1338,8 @@ def _rule_rows(connection: sqlite3.Connection) -> list[dict[str, Any]]:
                 "description": row["description"],
                 "severity": rmeta["severity"],
                 "datasource": rmeta["datasource"],
+                "os_product": _core_os_product(rmeta["datasource"]),
+                "origin": "core",
                 "mitre_tactic": rmeta["mitre_tactic"],
                 "mitre_technique": rmeta["mitre_technique"],
                 "author": rmeta["author"],
@@ -1132,6 +1355,15 @@ def _rule_rows(connection: sqlite3.Connection) -> list[dict[str, Any]]:
                 "sigma_yaml": _render_rule_sigma(row["rule_name"], row["description"], rmeta, tuning),
             }
         )
+    if include_sigma and ENABLE_SIGMA_PACK and _SIGMA_BY_NAME:
+        state_map = {
+            r["rule_name"]: r
+            for r in connection.execute("SELECT * FROM sigma_rules_state").fetchall()
+        }
+        for sname, srule in sorted(_SIGMA_BY_NAME.items(), key=lambda kv: (kv[1].product, kv[0])):
+            result.append(
+                _sigma_rule_dict(sname, srule, state_map.get(sname), latest_tuned, include_yaml=include_yaml)
+            )
     return result
 
 
@@ -1139,8 +1371,8 @@ def _rule_rows(connection: sqlite3.Connection) -> list[dict[str, Any]]:
 async def startup() -> None:
     global _FORWARD_TASK
     init_db()
-    if _auto_forward_enabled():
-        _FORWARD_TASK = asyncio.create_task(_auto_forward_loop())
+    _load_sigma_pack()
+    _FORWARD_TASK = asyncio.create_task(_auto_forward_loop())
 
 
 @app.on_event("shutdown")
@@ -1156,6 +1388,38 @@ async def shutdown() -> None:
     _FORWARD_WAKE_EVENT = None
 
 
+class ForwardingConfigRequest(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/config/forwarding")
+def get_forwarding_config():
+    return {"enabled": _auto_forward_enabled()}
+
+
+@app.post("/api/config/forwarding", dependencies=[Depends(require_token)])
+async def set_forwarding_config(payload: ForwardingConfigRequest):
+    global _AUTO_FORWARD_OVERRIDE, _FORWARD_TASK
+    _AUTO_FORWARD_OVERRIDE = bool(payload.enabled)
+    with _db() as connection:
+        connection.execute(
+            "INSERT INTO app_config(key, value) VALUES ('auto_forward_enabled', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            ("true" if _AUTO_FORWARD_OVERRIDE else "false",),
+        )
+        _record_audit(
+            connection,
+            "forwarding_config_updated",
+            "auto_forward",
+            "splunk-ui",
+            {"enabled": _AUTO_FORWARD_OVERRIDE},
+        )
+    if _AUTO_FORWARD_OVERRIDE:
+        if _FORWARD_TASK is None or _FORWARD_TASK.done():
+            _FORWARD_TASK = asyncio.create_task(_auto_forward_loop())
+        _notify_forwarder()
+    return {"status": "ok", "enabled": _AUTO_FORWARD_OVERRIDE}
+
+
 @app.get("/health")
 def health():
     with _db() as connection:
@@ -1166,6 +1430,8 @@ def health():
         "events": count,
         "hec_token_configured": bool(os.getenv("SPLUNK_HEC_TOKEN")),
         "auto_forward_alerts": _auto_forward_enabled(),
+        "sigma_pack_enabled": ENABLE_SIGMA_PACK,
+        "sigma_rules_loaded": len(_SIGMA_BY_NAME),
     }
 
 
@@ -1229,6 +1495,7 @@ main{width:100%;max-width:1600px;margin:0 auto;padding:16px 20px 40px}.hidden{di
     <button class="tab-btn" data-tab="metrics" onclick="switchTab('metrics')">Metrics</button>
   </div>
   <div style="display:flex;align-items:center;gap:10px;">
+    <button class="button btn-sm" id="toggleForwardBtn" type="button" onclick="toggleAutoForward()" title="Hold/pause automatic forwarding of alerts to the Triage Agent">Forward: ON (Hold)</button>
     <span id="updated" class="feedback" role="status" aria-live="polite">Loading…</span>
     <button class="button btn-sm" id="refresh" type="button">Refresh</button>
   </div>
@@ -1247,13 +1514,13 @@ main{width:100%;max-width:1600px;margin:0 auto;padding:16px 20px 40px}.hidden{di
   <!-- TAB 1: SEARCH & UPLOAD -->
   <div id="tab-search">
     <section class="panel">
-      <div class="panel-head"><div><h2>Upload sample dataset</h2><p>Ingest JSON, JSON arrays, or NDJSON logs (HEC, OTRF/Mordor, or plain objects). Matching alerts auto-forward to Triage Console.</p></div></div>
+      <div class="panel-head"><div><h2>Upload sample dataset</h2><p>Ingest JSON, NDJSON, Sysmon-for-Linux XML, Linux <code>auditd</code>, or <code>.log.gz</code> logs. Matching alerts auto-forward to Triage Console.</p></div></div>
       <div class="panel-body">
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
-          <input class="filter-control" id="datasetFile" type="file" accept=".json,.ndjson,.jsonl,.log,.txt" style="max-width:380px;margin:0;padding-top:4px;">
+          <input class="filter-control" id="datasetFile" type="file" accept=".json,.ndjson,.jsonl,.log,.txt,.gz,.xml" style="max-width:380px;margin:0;padding-top:4px;">
           <button class="button button-primary" id="uploadBtn" type="button">Upload &amp; ingest</button>
         </div>
-        <div class="hint">Supports single JSON object, <code>[...]</code> array, <code>{"events":[...]}</code>, or NDJSON (up to 500 events / 5 MiB).</div>
+        <div class="hint">Supports JSON/NDJSON, Sysmon XML (Windows/Linux), raw <code>auditd</code> (auto-decodes hex <code>proctitle</code> &amp; joins <code>CWD+PATH</code>), and <code>.gz</code> (up to 2,000 events / 10 MiB).</div>
         <div id="uploadFeedback" class="feedback" role="status" aria-live="polite" style="margin-top:6px;"></div>
       </div>
     </section>
@@ -1295,22 +1562,50 @@ main{width:100%;max-width:1600px;margin:0 auto;padding:16px 20px 40px}.hidden{di
   <div id="tab-rules" class="hidden">
     <section class="panel">
       <div class="panel-head">
-        <div><h2>Detection rules inventory</h2><p>All rules currently loaded in Splunk-Light. Click any row to jump to its full description, SPL, and Sigma YAML syntax.</p></div>
-        <div style="display:flex;align-items:center;gap:8px;"><span id="totalRulesBadge" class="tag">0 total</span><a class="button btn-sm" href="/api/rules">JSON API</a></div>
+        <div><h2>Detection rules inventory</h2><p>Core rules (<code>SOC-RULE-*</code>) + indexed SigmaHQ pack (Windows, Linux, Zeek). Filter below and click any row to inspect SPL / Sigma YAML.</p></div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><span id="totalRulesBadge" class="tag">0 total</span><a class="button btn-sm" href="/api/rules">JSON API</a></div>
+      </div>
+      <div class="panel-body" style="padding-bottom:8px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input class="filter-control" id="ruleSearchInput" placeholder="Search rule name, ID, or MITRE (e.g. T1574, preload)…" style="max-width:300px;margin:0;" oninput="rulesPage=1;renderRules(rulesCache)">
+          <select class="filter-control" id="ruleOsFilter" style="width:140px;margin:0;" onchange="rulesPage=1;renderRules(rulesCache)">
+            <option value="all">OS: All</option>
+            <option value="windows">Windows</option>
+            <option value="linux">Linux</option>
+            <option value="zeek">Zeek / Net</option>
+            <option value="email">Email</option>
+          </select>
+          <select class="filter-control" id="ruleSevFilter" style="width:145px;margin:0;" onchange="rulesPage=1;renderRules(rulesCache)">
+            <option value="all">Severity: All</option>
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="HIGH">HIGH</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="LOW">LOW</option>
+            <option value="INFORMATIONAL">INFO</option>
+          </select>
+          <select class="filter-control" id="ruleOriginFilter" style="width:145px;margin:0;" onchange="rulesPage=1;renderRules(rulesCache)">
+            <option value="all">Origin: All</option>
+            <option value="core">Core (10)</option>
+            <option value="sigma">Sigma Pack</option>
+          </select>
+          <span id="rulesPageInfo" class="hint" style="margin:0 0 0 auto;"></span>
+          <button class="button btn-sm" id="rulesPrevBtn" type="button" onclick="if(rulesPage>1){rulesPage--;renderRules(rulesCache);}">Prev</button>
+          <button class="button btn-sm" id="rulesNextBtn" type="button" onclick="rulesPage++;renderRules(rulesCache);">Next</button>
+        </div>
       </div>
       <div class="table-wrap">
         <table class="data-table">
-          <thead><tr><th>Rule ID</th><th>Rule Name</th><th>Severity</th><th>MITRE ATT&amp;CK</th><th>Source</th><th>Status</th><th>Tuning</th><th>Updated</th></tr></thead>
+          <thead><tr><th>Rule ID</th><th>Rule Name</th><th>OS</th><th>Severity</th><th>MITRE ATT&amp;CK</th><th>Source</th><th>Status</th><th>Tuning</th></tr></thead>
           <tbody id="rulesTableBody"><tr><td class="empty" colspan="8">Loading rules…</td></tr></tbody>
         </table>
       </div>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="selectedRulePanel">
       <div class="panel-head">
-        <div><h2>Rule definitions &amp; syntax (Splunk SPL / Sigma YAML)</h2><p>Syntax updates dynamically when HITL tuning is approved (<code>approved_all</code>) in the Triage Console.</p></div>
+        <div><h2>Rule definition &amp; syntax (Splunk SPL / Sigma YAML)</h2><p>Showing selected rule. Sigma YAML is fetched on demand for fast browsing.</p></div>
       </div>
-      <div id="rules" class="rule-list"><div class="empty">Loading rules…</div></div>
+      <div id="rules" class="rule-list"><div class="empty">Click any rule row above to inspect its full definition and Sigma YAML.</div></div>
     </section>
 
     <section class="panel">
@@ -1488,127 +1783,181 @@ function renderAlerts(items){
   }
 }
 
+let rulesCache=[];
+let rulesPage=1;
+const RULES_PAGE_SIZE=25;
+let selectedRuleName='';
+
+function renderRuleCard(rule){
+  const root=document.getElementById('rules');root.replaceChildren();
+  if(!rule){text(root,'div','empty','Click any rule row above to inspect its full definition and Sigma YAML.');return;}
+  const tuned=Boolean(rule.is_tuned||(rule.tuning?.required_any?.length)||(rule.tuning?.exclusions?.length));
+  const card=document.createElement('article');
+  card.id='rule-card-'+(rule.rule_id||rule.name);
+  card.className=`rule-card ${tuned?'is-tuned':''} ${rule.enabled?'':'is-disabled'}`;
+
+  const head=document.createElement('div');head.className='rule-head';
+  const tr=document.createElement('div');tr.className='rule-title-row';
+  const rid=text(tr,'span','tag tuned mono',rule.rule_id||'RULE');rid.style.color='#93c5fd';
+  text(tr,'h3','',rule.name);
+  text(tr,'span','tag',(rule.os_product||'win').toUpperCase());
+  text(tr,'span',`sev ${rule.severity||'MEDIUM'}`,rule.severity||'MEDIUM');
+  text(tr,'span',`tag ${rule.enabled?'enabled':'disabled'}`,rule.enabled?'ENABLED':'DISABLED');
+  text(tr,'span',`tag ${tuned?'tuned':''}`,tuned?'TUNED':'DEFAULT');
+  head.append(tr);
+
+  const acts=document.createElement('div');acts.className='rule-actions';
+  const tBtn=text(acts,'button','button btn-sm',rule.enabled?'Disable':'Enable');
+  tBtn.addEventListener('click',()=>toggleRule(rule.name,tBtn));
+  const rBtn=text(acts,'button','button btn-sm btn-danger','Reset tuning');
+  rBtn.disabled=!tuned&&!rule.proposed_condition;
+  rBtn.addEventListener('click',()=>resetRuleTuning(rule.name,rBtn));
+  head.append(acts);
+  card.append(head);
+
+  const desc=text(card,'p','',rule.description||'');desc.style.margin='8px 0 0';desc.style.color='var(--text)';desc.style.fontSize='12.5px';
+
+  const meta=document.createElement('div');meta.className='rule-meta';
+  text(meta,'span','',`MITRE: ${rule.mitre_technique||'—'} (${rule.mitre_tactic||'—'})`);
+  text(meta,'span','',`Source: ${rule.datasource||'—'}`);
+  text(meta,'span','',`Origin: ${(rule.origin||'core').toUpperCase()}`);
+  text(meta,'span','',`Author: ${rule.author||'—'}`);
+  if(rule.updated_at)text(meta,'span','',`Updated: ${formatTime(rule.updated_at)}`);
+  if(rule.last_tuned_by)text(meta,'span','',`Last approved by: ${rule.last_tuned_by}`);
+  if(rule.last_case_id){
+    const cs=text(meta,'span','mono',`Case: ${rule.last_case_id}`);cs.style.color='#5c9ce6';
+  }
+  card.append(meta);
+
+  const box=document.createElement('div');box.className='logic-box';
+  const req=rule.tuning?.required_any||[];
+  const excl=rule.tuning?.exclusions||[];
+  const tuneRow=document.createElement('div');tuneRow.className='logic-row';
+  text(tuneRow,'span','logic-lbl','Active tuning');
+  const vals=document.createElement('div');
+  if(req.length){
+    text(vals,'span','','AND requires any of: ').style.color='var(--muted)';
+    for(const f of req)text(vals,'span','chip',f);
+  }
+  if(excl.length){
+    text(vals,'span','','AND NOT matching: ').style.color='var(--muted)';
+    for(const ex of excl)text(vals,'span','chip excl',`${ex.process_name||'*'} contains "${ex.command_line_contains||''}"`);
+  }
+  if(!req.length&&!excl.length){
+    text(vals,'span','','None (running default detection logic).').style.color='var(--faint)';
+  }
+  tuneRow.append(vals);box.append(tuneRow);
+
+  if(rule.proposed_condition){
+    const pRow=document.createElement('div');pRow.className='logic-row';
+    text(pRow,'span','logic-lbl','Approved note');
+    const pc=text(pRow,'span','mono',rule.proposed_condition);pc.style.color='#d8e6f8';
+    box.append(pRow);
+  }
+  card.append(box);
+
+  const sw=document.createElement('div');sw.className='syntax-wrap';
+  const sb=document.createElement('div');sb.className='syntax-bar';
+  const stabs=document.createElement('div');stabs.className='syntax-tabs';
+  const code=document.createElement('pre');code.className='syntax-code';
+  const formats={
+    spl:rule.spl||'',
+    sigma:rule.sigma_yaml||'',
+    json:JSON.stringify({rule_id:rule.rule_id,name:rule.name,origin:rule.origin,os_product:rule.os_product,enabled:rule.enabled,severity:rule.severity,tuning:rule.tuning,proposed_condition:rule.proposed_condition,updated_at:rule.updated_at},null,2)
+  };
+  let activeFmt=rule.origin==='sigma'?'sigma':'spl';
+  const showFmt=async(key)=>{
+    activeFmt=key;
+    stabs.querySelectorAll('.syntax-tab').forEach(x=>x.classList.toggle('active',x.dataset.fmt===key));
+    if((key==='sigma'||key==='spl')&&!formats[key]&&rule.origin==='sigma'){
+      code.textContent='Loading Sigma YAML…';
+      try{
+        const full=await apiJson('/api/rules/'+encodeURIComponent(rule.name));
+        formats.sigma=full.sigma_yaml||'# (empty)';
+        formats.spl=full.spl||'';
+        rule.sigma_yaml=formats.sigma;rule.spl=formats.spl;
+      }catch(e){formats[key]=`# Failed to load: ${e.message}`;}
+    }
+    code.textContent=formats[key]||'';
+  };
+  const copyBtn=text(sb,'button','button btn-sm','Copy');
+  copyBtn.addEventListener('click',async()=>{
+    try{await navigator.clipboard.writeText(formats[activeFmt]||'');copyBtn.textContent='Copied';setTimeout(()=>copyBtn.textContent='Copy',1200);}
+    catch(_){copyBtn.textContent='Failed';setTimeout(()=>copyBtn.textContent='Copy',1200);}
+  });
+  for(const [key,label] of [['spl','Splunk SPL'],['sigma','Sigma (YAML)'],['json','Raw JSON']]){
+    const b=text(stabs,'button',`syntax-tab ${key===activeFmt?'active':''}`,label);
+    b.dataset.fmt=key;
+    b.addEventListener('click',()=>showFmt(key));
+  }
+  sb.prepend(stabs);
+  sw.append(sb,code);
+  card.append(sw);
+  root.append(card);
+  showFmt(activeFmt);
+}
+
 function renderRules(items){
-  const tbody=document.getElementById('rulesTableBody');
+  rulesCache=Array.isArray(items)?items:[];
+  const q=(document.getElementById('ruleSearchInput')?.value||'').trim().toLowerCase();
+  const osF=document.getElementById('ruleOsFilter')?.value||'all';
+  const sevF=document.getElementById('ruleSevFilter')?.value||'all';
+  const origF=document.getElementById('ruleOriginFilter')?.value||'all';
+  const filtered=rulesCache.filter(r=>{
+    if(osF!=='all'&&(r.os_product||'windows')!==osF)return false;
+    if(sevF!=='all'&&(r.severity||'MEDIUM')!==sevF)return false;
+    if(origF!=='all'&&(r.origin||'core')!==origF)return false;
+    if(q){
+      const hay=`${r.rule_id||''} ${r.name||''} ${r.mitre_technique||''} ${r.mitre_tactic||''} ${r.datasource||''}`.toLowerCase();
+      if(!hay.includes(q))return false;
+    }
+    return true;
+  });
+  const totalPages=Math.max(1,Math.ceil(filtered.length/RULES_PAGE_SIZE));
+  if(rulesPage>totalPages)rulesPage=totalPages;
+  const start=(rulesPage-1)*RULES_PAGE_SIZE;
+  const pageItems=filtered.slice(start,start+RULES_PAGE_SIZE);
+
   const totalBadge=document.getElementById('totalRulesBadge');
-  if(totalBadge)totalBadge.textContent=`${items.length} total`;
+  if(totalBadge)totalBadge.textContent=filtered.length===rulesCache.length?`${rulesCache.length} total`:`${filtered.length} / ${rulesCache.length}`;
+  const pageInfo=document.getElementById('rulesPageInfo');
+  if(pageInfo)pageInfo.textContent=`Page ${rulesPage} of ${totalPages}`;
+  const prevBtn=document.getElementById('rulesPrevBtn');if(prevBtn)prevBtn.disabled=rulesPage<=1;
+  const nextBtn=document.getElementById('rulesNextBtn');if(nextBtn)nextBtn.disabled=rulesPage>=totalPages;
+
+  const tbody=document.getElementById('rulesTableBody');
   if(tbody){
     tbody.replaceChildren();
-    if(!items.length){emptyRow(tbody,'No detection rules configured.',8);}
-    for(const rule of items){
+    if(!pageItems.length){emptyRow(tbody,'No matching detection rules.',8);}
+    for(const rule of pageItems){
       const tuned=Boolean(rule.is_tuned||(rule.tuning?.required_any?.length)||(rule.tuning?.exclusions?.length));
       const tr=document.createElement('tr');tr.style.cursor='pointer';
-      const idCell=text(tr,'td','mono',rule.rule_id||'—');idCell.style.color='#5c9ce6';
+      if(rule.name===selectedRuleName)tr.style.background='rgba(92,156,230,0.12)';
+      const idCell=text(tr,'td','mono',rule.rule_id||'—');idCell.style.color=rule.origin==='sigma'?'#34d399':'#5c9ce6';
       text(tr,'td','host',rule.name);
+      const osC=document.createElement('td');
+      const osTag=text(osC,'span','tag',(rule.os_product||'win').toUpperCase());
+      if(rule.os_product==='linux')osTag.style.borderColor='#f59e0b';
+      tr.append(osC);
       const sevC=document.createElement('td');text(sevC,'span',`sev ${rule.severity||'MEDIUM'}`,rule.severity||'MEDIUM');tr.append(sevC);
       text(tr,'td','',rule.mitre_technique||'—');
       text(tr,'td','mono',(rule.datasource||'—').toUpperCase());
       const stC=document.createElement('td');text(stC,'span',`tag ${rule.enabled?'enabled':'disabled'}`,rule.enabled?'ENABLED':'DISABLED');tr.append(stC);
       const tuC=document.createElement('td');text(tuC,'span',`tag ${tuned?'tuned':''}`,tuned?'TUNED':'DEFAULT');tr.append(tuC);
-      text(tr,'td','',formatTime(rule.updated_at));
       tr.addEventListener('click',()=>{
-        const target=document.getElementById('rule-card-'+(rule.rule_id||rule.name));
-        if(target)target.scrollIntoView({behavior:'smooth',block:'start'});
+        selectedRuleName=rule.name;
+        renderRuleCard(rule);
+        tbody.querySelectorAll('tr').forEach(x=>x.style.background='');
+        tr.style.background='rgba(92,156,230,0.12)';
+        document.getElementById('selectedRulePanel')?.scrollIntoView({behavior:'smooth',block:'nearest'});
       });
       tbody.append(tr);
     }
   }
-
-  const root=document.getElementById('rules');root.replaceChildren();
-  if(!items.length){text(root,'div','empty','No detection rules configured.');return;}
-  for(const rule of items){
-    const tuned=Boolean(rule.is_tuned||(rule.tuning?.required_any?.length)||(rule.tuning?.exclusions?.length));
-    const card=document.createElement('article');
-    card.id='rule-card-'+(rule.rule_id||rule.name);
-    card.className=`rule-card ${tuned?'is-tuned':''} ${rule.enabled?'':'is-disabled'}`;
-
-    const head=document.createElement('div');head.className='rule-head';
-    const tr=document.createElement('div');tr.className='rule-title-row';
-    const rid=text(tr,'span','tag tuned mono',rule.rule_id||'RULE');rid.style.color='#93c5fd';
-    text(tr,'h3','',rule.name);
-    text(tr,'span',`sev ${rule.severity||'MEDIUM'}`,rule.severity||'MEDIUM');
-    text(tr,'span',`tag ${rule.enabled?'enabled':'disabled'}`,rule.enabled?'ENABLED':'DISABLED');
-    text(tr,'span',`tag ${tuned?'tuned':''}`,tuned?'TUNED':'DEFAULT');
-    head.append(tr);
-
-    const acts=document.createElement('div');acts.className='rule-actions';
-    const tBtn=text(acts,'button','button btn-sm',rule.enabled?'Disable':'Enable');
-    tBtn.addEventListener('click',()=>toggleRule(rule.name,tBtn));
-    const rBtn=text(acts,'button','button btn-sm btn-danger','Reset tuning');
-    rBtn.disabled=!tuned&&!rule.proposed_condition;
-    rBtn.addEventListener('click',()=>resetRuleTuning(rule.name,rBtn));
-    head.append(acts);
-    card.append(head);
-
-    const desc=text(card,'p','',rule.description||'');desc.style.margin='8px 0 0';desc.style.color='var(--text)';desc.style.fontSize='12.5px';
-
-    const meta=document.createElement('div');meta.className='rule-meta';
-    text(meta,'span','',`MITRE: ${rule.mitre_technique||'—'} (${rule.mitre_tactic||'—'})`);
-    text(meta,'span','',`Source: ${rule.datasource||'—'}`);
-    text(meta,'span','',`Author: ${rule.author||'—'}`);
-    text(meta,'span','',`Updated: ${formatTime(rule.updated_at)}`);
-    if(rule.last_tuned_by)text(meta,'span','',`Last approved by: ${rule.last_tuned_by}`);
-    if(rule.last_case_id){
-      const cs=text(meta,'span','mono',`Case: ${rule.last_case_id}`);cs.style.color='#5c9ce6';
-    }
-    card.append(meta);
-
-    const box=document.createElement('div');box.className='logic-box';
-    const req=rule.tuning?.required_any||[];
-    const excl=rule.tuning?.exclusions||[];
-    const tuneRow=document.createElement('div');tuneRow.className='logic-row';
-    text(tuneRow,'span','logic-lbl','Active tuning');
-    const vals=document.createElement('div');
-    if(req.length){
-      text(vals,'span','','AND requires any of: ').style.color='var(--muted)';
-      for(const f of req)text(vals,'span','chip',f);
-    }
-    if(excl.length){
-      text(vals,'span','','AND NOT matching: ').style.color='var(--muted)';
-      for(const ex of excl)text(vals,'span','chip excl',`${ex.process_name||'*'} contains "${ex.command_line_contains||''}"`);
-    }
-    if(!req.length&&!excl.length){
-      const none=text(vals,'span','','None (running default detection logic).');none.style.color='var(--faint)';
-    }
-    tuneRow.append(vals);box.append(tuneRow);
-
-    if(rule.proposed_condition){
-      const pRow=document.createElement('div');pRow.className='logic-row';
-      text(pRow,'span','logic-lbl','Approved note');
-      const pc=text(pRow,'span','mono',rule.proposed_condition);pc.style.color='#d8e6f8';
-      box.append(pRow);
-    }
-    card.append(box);
-
-    // Syntax viewer: Splunk SPL | Sigma YAML | Raw JSON
-    const sw=document.createElement('div');sw.className='syntax-wrap';
-    const sb=document.createElement('div');sb.className='syntax-bar';
-    const stabs=document.createElement('div');stabs.className='syntax-tabs';
-    const code=document.createElement('pre');code.className='syntax-code';
-    const formats={
-      spl:rule.spl||'',
-      sigma:rule.sigma_yaml||'',
-      json:JSON.stringify({rule_id:rule.rule_id,name:rule.name,enabled:rule.enabled,severity:rule.severity,tuning:rule.tuning,proposed_condition:rule.proposed_condition,updated_at:rule.updated_at},null,2)
-    };
-    let activeFmt='spl';
-    code.textContent=formats.spl;
-    const copyBtn=text(sb,'button','button btn-sm','Copy');
-    copyBtn.addEventListener('click',async()=>{
-      try{await navigator.clipboard.writeText(formats[activeFmt]);copyBtn.textContent='Copied';setTimeout(()=>copyBtn.textContent='Copy',1200);}
-      catch(_){copyBtn.textContent='Failed';setTimeout(()=>copyBtn.textContent='Copy',1200);}
-    });
-    for(const [key,label] of [['spl','Splunk SPL'],['sigma','Sigma (YAML)'],['json','Raw JSON']]){
-      const b=text(stabs,'button',`syntax-tab ${key==='spl'?'active':''}`,label);
-      b.addEventListener('click',()=>{
-        activeFmt=key;
-        code.textContent=formats[key];
-        stabs.querySelectorAll('.syntax-tab').forEach(x=>x.classList.toggle('active',x===b));
-      });
-    }
-    sb.prepend(stabs);
-    sw.append(sb,code);
-    card.append(sw);
-    root.append(card);
+  const active=rulesCache.find(r=>r.name===selectedRuleName)||pageItems[0]||null;
+  if(active&&!document.getElementById('rule-card-'+(active.rule_id||active.name))){
+    selectedRuleName=active.name;
+    renderRuleCard(active);
   }
 }
 
@@ -1684,8 +2033,9 @@ async function uploadDataset(){
   if(!file){uf.textContent='Choose a JSON or NDJSON file first.';uf.className='feedback error';return;}
   btn.disabled=true;btn.textContent='Uploading…';uf.className='feedback';uf.textContent=`Reading ${file.name}…`;
   try{
-    const body=await file.text();
-    const data=await apiJson('/api/events/upload',{method:'POST',headers:{'Content-Type':'application/json'},body});
+    const isGz=file.name.toLowerCase().endsWith('.gz');
+    const body=isGz?await file.arrayBuffer():await file.text();
+    const data=await apiJson('/api/events/upload',{method:'POST',headers:{'Content-Type':isGz?'application/gzip':'text/plain'},body});
     uf.className='feedback success';
     uf.textContent=`Ingested ${data.events_ingested} event(s), created ${data.alerts_created} alert(s).`+(data.alerts_created&&data.auto_forward_enabled?' Auto-forwarding to triage agent…':'');
     input.value='';
@@ -1795,6 +2145,7 @@ async function loadDashboard(){
     const st=document.getElementById('connectionState');st.className='state ok';st.lastElementChild.textContent=`${health.events??0} events`;
     const af=document.getElementById('autoForwardState');af.className=`state ${health.auto_forward_alerts?'ok':''}`;af.lastElementChild.textContent=health.auto_forward_alerts?'Auto-forward ON':'Auto-forward OFF';
     document.getElementById('updated').textContent=`Updated ${new Date().toLocaleTimeString()}`;
+    updateForwardBtn(Boolean(health.auto_forward_alerts));
     feedback.textContent='';
     if(currentTab==='rules')loadAudit();
     if(currentTab==='metrics')loadMetrics();
@@ -1804,6 +2155,30 @@ async function loadDashboard(){
   }finally{loading=false;document.getElementById('refresh').disabled=false;}
 }
 
+let autoForwardState=true;
+function updateForwardBtn(enabled){
+  autoForwardState=Boolean(enabled);
+  const b=document.getElementById('toggleForwardBtn');
+  if(!b)return;
+  if(autoForwardState){
+    b.textContent='Forward: ON (Hold)';
+    b.style.background='#14532d';b.style.borderColor='#22c55e';b.style.color='#dcfce7';
+  }else{
+    b.textContent='Forward: HELD (Resume)';
+    b.style.background='#78350f';b.style.borderColor='#f59e0b';b.style.color='#fef3c7';
+  }
+}
+async function toggleAutoForward(){
+  const b=document.getElementById('toggleForwardBtn');
+  if(b)b.disabled=true;
+  try{
+    const res=await apiJson('/api/config/forwarding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!autoForwardState})});
+    updateForwardBtn(res.enabled);
+    feedback.textContent=res.enabled?'Auto-forwarding resumed — pending alerts will queue to Triage Agent.':'Auto-forwarding HELD — new alerts stay in Splunk-Light until you resume or forward manually.';
+    feedback.className='feedback success';
+  }catch(err){feedback.textContent=`Failed to toggle forwarding: ${err.message}`;feedback.className='feedback error';}
+  finally{if(b)b.disabled=false;}
+}
 document.getElementById('refresh').addEventListener('click',loadDashboard);
 document.getElementById('uploadBtn').addEventListener('click',uploadDataset);
 document.getElementById('filters').addEventListener('submit',e=>{e.preventDefault();loadDashboard();});
@@ -1891,10 +2266,30 @@ async def hec_raw(request: Request):
 
 
 @app.get("/api/rules", dependencies=[Depends(require_token)])
-def list_rules():
+def list_rules(include_sigma: bool = True, include_yaml: bool = False):
     with _db() as connection:
-        rules = _rule_rows(connection)
-        return {"total": len(rules), "rules": rules}
+        rules = _rule_rows(connection, include_sigma=include_sigma, include_yaml=include_yaml)
+        core_count = sum(1 for r in rules if r.get("origin") == "core")
+        return {
+            "total": len(rules),
+            "core_count": core_count,
+            "sigma_count": len(rules) - core_count,
+            "rules": rules,
+        }
+
+
+@app.get("/api/rules/{rule_name:path}", dependencies=[Depends(require_token)])
+def get_rule_detail(rule_name: str):
+    with _db() as connection:
+        if rule_name in _SIGMA_BY_NAME:
+            srow = connection.execute(
+                "SELECT * FROM sigma_rules_state WHERE rule_name=?", (rule_name,)
+            ).fetchone()
+            return _sigma_rule_dict(rule_name, _SIGMA_BY_NAME[rule_name], srow, {}, include_yaml=True)
+        for r in _rule_rows(connection, include_sigma=False, include_yaml=True):
+            if r["name"] == rule_name or r["rule_id"] == rule_name:
+                return r
+    raise HTTPException(status_code=404, detail="Rule not found")
 
 
 @app.get("/services/saved/searches", dependencies=[Depends(require_token)])
@@ -1922,12 +2317,24 @@ def search_events(
     sender: str | None = Query(default=None, max_length=320),
     process_name: str | None = Query(default=None, max_length=255),
     parent_process: str | None = Query(default=None, max_length=255),
+    event_id: str | None = Query(default=None, max_length=200),
+    channel: str | None = Query(default=None, max_length=200),
+    audit_id: str | None = Query(default=None, max_length=120),
+    product: str | None = Query(default=None, max_length=40),
+    keyword: str | None = Query(default=None, max_length=200),
+    include_rules: bool = Query(default=True),
+    reference_time: str | None = Query(default=None, max_length=64),
     since_hours: int = Query(default=168, ge=1, le=8760),
     limit: int = Query(default=50, ge=1, le=MAX_SEARCH_LIMIT),
 ):
-    cutoff = _iso(_utcnow() - timedelta(hours=since_hours))
+    ref_dt = _parse_iso_dt(reference_time) if reference_time else None
+    anchor = ref_dt or _utcnow()
+    cutoff = _iso(anchor - timedelta(hours=since_hours))
     clauses = ["event_time >= ?"]
     params: list[Any] = [cutoff]
+    if ref_dt is not None:
+        clauses.append("event_time <= ?")
+        params.append(_iso(ref_dt + timedelta(hours=2)))
     for column, value, operator in (
         ("host", host, "="),
         ("sender", sender, "LIKE"),
@@ -1937,6 +2344,33 @@ def search_events(
         if value:
             clauses.append(f"{column} {operator} ?")
             params.append(value if operator == "=" else f"%{value}%")
+    if channel:
+        clauses.append("(sourcetype LIKE ? OR event_json LIKE ?)")
+        params.extend([f"%{channel}%", f"%{channel}%"])
+    if audit_id:
+        clauses.append("event_json LIKE ?")
+        params.append(f"%{audit_id}%")
+    if product:
+        pl = product.strip().lower()
+        if pl == "zeek":
+            clauses.append("(sourcetype LIKE '%zeek%' OR event_json LIKE '%\"_product\":\"zeek\"%' OR event_json LIKE '%\"id.orig_h\"%')")
+        elif pl == "linux":
+            clauses.append("(sourcetype LIKE '%linux%' OR sourcetype LIKE '%auditd%' OR event_json LIKE '%\"_os\":\"linux\"%')")
+        elif pl == "email":
+            clauses.append("(sourcetype='email' OR sender != '')")
+    if event_id:
+        eids = [e.strip() for e in event_id.split(",") if e.strip()][:20]
+        if eids:
+            sub = []
+            for e in eids:
+                sub.append("(event_json LIKE ? OR event_json LIKE ? OR event_json LIKE ?)")
+                params.extend([f'%"EventID":"{e}"%', f'%"EventID":{e},%', f'%"EventID":{e}}}%'])
+            clauses.append("(" + " OR ".join(sub) + ")")
+    if keyword:
+        kws = [k.strip() for k in keyword.split(",") if k.strip()][:10]
+        if kws:
+            clauses.append("(" + " OR ".join("event_json LIKE ?" for _ in kws) + ")")
+            params.extend([f"%{k}%" for k in kws])
     where = " AND ".join(clauses)
     with _db() as connection:
         total = connection.execute(f"SELECT COUNT(*) FROM events WHERE {where}", params).fetchone()[0]
@@ -1944,7 +2378,7 @@ def search_events(
             f"SELECT * FROM events WHERE {where} ORDER BY event_time DESC LIMIT ?",
             [*params, limit],
         ).fetchall()
-        rules = _rule_rows(connection)
+        rules = _rule_rows(connection, include_sigma=False) if include_rules else []
     events = [
         {
             "event_id": row["id"],
@@ -1967,12 +2401,18 @@ def event_prevalence(
     process_name: str = Query(..., min_length=1, max_length=255),
     parent_process: str | None = Query(default=None, max_length=255),
     host: str | None = Query(default=None, max_length=255),
+    reference_time: str | None = Query(default=None, max_length=64),
     since_hours: int = Query(default=720, ge=1, le=8760),
 ):
-    cutoff = _iso(_utcnow() - timedelta(hours=since_hours))
+    ref_dt = _parse_iso_dt(reference_time) if reference_time else None
+    anchor = ref_dt or _utcnow()
+    cutoff = _iso(anchor - timedelta(hours=since_hours))
     proc = _basename(process_name)
     clauses = ["event_time >= ?", "lower(process_name) = ?"]
     params: list[Any] = [cutoff, proc]
+    if ref_dt is not None:
+        clauses.append("event_time <= ?")
+        params.append(_iso(ref_dt + timedelta(hours=2)))
     if parent_process:
         clauses.append("lower(parent_process) = ?")
         params.append(_basename(parent_process))
@@ -2285,12 +2725,104 @@ def _apply_tuning(rule_name: str, current: dict[str, Any], proposed: str) -> tup
     return updated, False
 
 
+def _dry_run_rule_tuning(
+    connection: sqlite3.Connection,
+    rule_name: str,
+    current_tuning: dict[str, Any],
+    proposed_condition: str,
+) -> dict[str, Any]:
+    """Replay a proposed exclusion against stored historical alerts for this rule (N3)."""
+    updated, changed = _apply_tuning(rule_name, current_tuning, proposed_condition)
+    if not changed:
+        return {
+            "status": "no_supported_change",
+            "rule": rule_name,
+            "changed": False,
+            "checked_alerts": 0,
+            "tp_blinded": 0,
+            "fp_suppressed": 0,
+            "open_suppressed": 0,
+            "tp_blinded_ids": [],
+            "safe": True,
+            "warning": "No supported exclusion/condition parsed from proposed_condition.",
+        }
+    rows = connection.execute(
+        """SELECT a.alert_id, a.status, e.event_json
+           FROM alerts a JOIN events e ON e.id = a.event_id
+           WHERE a.rule_name = ?
+           ORDER BY a.created_at DESC
+           LIMIT 500""",
+        (rule_name,),
+    ).fetchall()
+    tp_blinded = 0
+    fp_suppressed = 0
+    open_suppressed = 0
+    tp_ids: list[str] = []
+    for r in rows:
+        try:
+            ev = json.loads(r["event_json"])
+        except Exception:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        # Only count alerts that currently pass current_tuning and would NOW be suppressed
+        if _match_tuning(rule_name, ev, current_tuning) and not _match_tuning(rule_name, ev, updated):
+            st = str(r["status"] or "").upper()
+            if st in {"ESCALATED", "CLOSED_TP", "TRUE_POSITIVE", "CONFIRMED_TP"}:
+                tp_blinded += 1
+                if len(tp_ids) < 20:
+                    tp_ids.append(r["alert_id"])
+            elif st in {"CLOSED_BENIGN_FP", "CLOSED_FP", "FALSE_POSITIVE"}:
+                fp_suppressed += 1
+            else:
+                open_suppressed += 1
+    safe = tp_blinded == 0
+    warning = (
+        f"UNSAFE: proposed tuning would blind {tp_blinded} historical confirmed/escalated TP alert(s)!"
+        if not safe
+        else (
+            f"Safe: suppresses {fp_suppressed} historical FP and {open_suppressed} open alert(s) with 0 TPs blinded."
+        )
+    )
+    return {
+        "status": "ok",
+        "rule": rule_name,
+        "changed": True,
+        "checked_alerts": len(rows),
+        "tp_blinded": tp_blinded,
+        "fp_suppressed": fp_suppressed,
+        "open_suppressed": open_suppressed,
+        "tp_blinded_ids": tp_ids,
+        "safe": safe,
+        "warning": warning,
+        "proposed_tuning": updated,
+    }
+
+
+@app.post("/api/rules/{rule_name}/dry-run", dependencies=[Depends(require_token)])
+def dry_run_tune(rule_name: str, payload: DryRunTuneRequest):
+    with _db() as connection:
+        row = connection.execute("SELECT * FROM rules WHERE rule_name=?", (rule_name,)).fetchone()
+        if row is None:
+            if rule_name in _SIGMA_BY_NAME:
+                row = connection.execute("SELECT * FROM sigma_rules_state WHERE rule_name=?", (rule_name,)).fetchone()
+            else:
+                raise HTTPException(status_code=404, detail="Rule not found")
+        current = json.loads(row["tuning_json"]) if row is not None else {"required_any": [], "exclusions": []}
+        return _dry_run_rule_tuning(connection, rule_name, current, payload.proposed_condition)
+
+
 @app.post("/api/rules/{rule_name}/tune", dependencies=[Depends(require_token)])
 def tune_rule(rule_name: str, payload: TuneRequest):
     with _db() as connection:
         row = connection.execute("SELECT * FROM rules WHERE rule_name=?", (rule_name,)).fetchone()
+        is_sigma = False
         if row is None:
-            raise HTTPException(status_code=404, detail="Rule not found")
+            if rule_name in _SIGMA_BY_NAME:
+                is_sigma = True
+                row = connection.execute("SELECT * FROM sigma_rules_state WHERE rule_name=?", (rule_name,)).fetchone()
+            else:
+                raise HTTPException(status_code=404, detail="Rule not found")
         if payload.decision != "approved_all":
             details = {
                 "decision": payload.decision,
@@ -2299,13 +2831,44 @@ def tune_rule(rule_name: str, payload: TuneRequest):
             }
             _record_audit(connection, "rule_tuning_rejected", rule_name, payload.reviewer, details)
             return {"status": "SKIPPED_VERDICT_ONLY", "rule": rule_name, "changed": False}
-        current = json.loads(row["tuning_json"])
-        updated, changed = _apply_tuning(rule_name, current, payload.proposed_condition)
-        if changed:
-            connection.execute(
-                """UPDATE rules SET tuning_json=?, proposed_condition=?, updated_at=? WHERE rule_name=?""",
-                (json.dumps(updated), payload.proposed_condition, _iso(), rule_name),
+        current = json.loads(row["tuning_json"]) if row is not None else {"required_any": [], "exclusions": []}
+        dry_run = _dry_run_rule_tuning(connection, rule_name, current, payload.proposed_condition)
+        if dry_run["changed"] and not dry_run["safe"] and not payload.force_override:
+            _record_audit(
+                connection,
+                "rule_tuning_blocked_dry_run",
+                rule_name,
+                payload.reviewer,
+                {
+                    "case_id": payload.case_id,
+                    "proposed_condition": payload.proposed_condition,
+                    "tp_blinded": dry_run["tp_blinded"],
+                    "fp_suppressed": dry_run["fp_suppressed"],
+                },
             )
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "BLOCKED_BY_DRY_RUN",
+                    "message": dry_run["warning"],
+                    "dry_run": dry_run,
+                },
+            )
+        updated, changed = _apply_tuning(rule_name, current, payload.proposed_condition)
+        now = _iso()
+        if changed:
+            if is_sigma:
+                connection.execute(
+                    """INSERT INTO sigma_rules_state(rule_name, enabled, tuning_json, proposed_condition, updated_at)
+                       VALUES (?, 1, ?, ?, ?)
+                       ON CONFLICT(rule_name) DO UPDATE SET tuning_json=excluded.tuning_json, proposed_condition=excluded.proposed_condition, updated_at=excluded.updated_at""",
+                    (rule_name, json.dumps(updated), payload.proposed_condition, now),
+                )
+            else:
+                connection.execute(
+                    """UPDATE rules SET tuning_json=?, proposed_condition=?, updated_at=? WHERE rule_name=?""",
+                    (json.dumps(updated), payload.proposed_condition, now, rule_name),
+                )
         details = {
             "decision": payload.decision,
             "case_id": payload.case_id,
@@ -2313,6 +2876,8 @@ def tune_rule(rule_name: str, payload: TuneRequest):
             "effective_change": changed,
             "previous_tuning": current,
             "tuning": updated,
+            "dry_run": dry_run,
+            "force_override": payload.force_override,
             "analyst_notes": payload.analyst_notes,
         }
         _record_audit(connection, "rule_tuned" if changed else "rule_tuning_unsupported", rule_name, payload.reviewer, details)
@@ -2321,22 +2886,34 @@ def tune_rule(rule_name: str, payload: TuneRequest):
             "rule": rule_name,
             "changed": changed,
             "tuning": updated,
-            "updated_at": _iso() if changed else row["updated_at"],
+            "dry_run": dry_run,
+            "updated_at": now if changed else (row["updated_at"] if row is not None else ""),
         }
 
 
 @app.post("/api/rules/{rule_name}/toggle", dependencies=[Depends(require_token)])
 def toggle_rule(rule_name: str):
+    now = _iso()
     with _db() as connection:
         row = connection.execute("SELECT * FROM rules WHERE rule_name=?", (rule_name,)).fetchone()
-        if row is None:
+        if row is not None:
+            new_enabled = 0 if row["enabled"] else 1
+            connection.execute(
+                "UPDATE rules SET enabled=?, updated_at=? WHERE rule_name=?",
+                (new_enabled, now, rule_name),
+            )
+        elif rule_name in _SIGMA_BY_NAME:
+            srow = connection.execute("SELECT enabled FROM sigma_rules_state WHERE rule_name=?", (rule_name,)).fetchone()
+            cur_enabled = srow["enabled"] if srow is not None else 1
+            new_enabled = 0 if cur_enabled else 1
+            connection.execute(
+                """INSERT INTO sigma_rules_state(rule_name, enabled, tuning_json, proposed_condition, updated_at)
+                   VALUES (?, ?, '{"required_any":[],"exclusions":[]}', '', ?)
+                   ON CONFLICT(rule_name) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at""",
+                (rule_name, new_enabled, now),
+            )
+        else:
             raise HTTPException(status_code=404, detail="Rule not found")
-        new_enabled = 0 if row["enabled"] else 1
-        now = _iso()
-        connection.execute(
-            "UPDATE rules SET enabled=?, updated_at=? WHERE rule_name=?",
-            (new_enabled, now, rule_name),
-        )
         _record_audit(
             connection,
             "rule_toggled",
@@ -2350,16 +2927,26 @@ def toggle_rule(rule_name: str):
 @app.post("/api/rules/{rule_name}/reset-tuning", dependencies=[Depends(require_token)])
 def reset_rule_tuning(rule_name: str):
     empty_tuning = {"required_any": [], "exclusions": []}
+    now = _iso()
     with _db() as connection:
         row = connection.execute("SELECT * FROM rules WHERE rule_name=?", (rule_name,)).fetchone()
-        if row is None:
+        if row is not None:
+            previous = json.loads(row["tuning_json"])
+            connection.execute(
+                "UPDATE rules SET tuning_json=?, proposed_condition='', updated_at=? WHERE rule_name=?",
+                (json.dumps(empty_tuning), now, rule_name),
+            )
+        elif rule_name in _SIGMA_BY_NAME:
+            srow = connection.execute("SELECT tuning_json FROM sigma_rules_state WHERE rule_name=?", (rule_name,)).fetchone()
+            previous = json.loads(srow["tuning_json"]) if srow is not None else empty_tuning
+            connection.execute(
+                """INSERT INTO sigma_rules_state(rule_name, enabled, tuning_json, proposed_condition, updated_at)
+                   VALUES (?, 1, ?, '', ?)
+                   ON CONFLICT(rule_name) DO UPDATE SET tuning_json=excluded.tuning_json, proposed_condition='', updated_at=excluded.updated_at""",
+                (rule_name, json.dumps(empty_tuning), now),
+            )
+        else:
             raise HTTPException(status_code=404, detail="Rule not found")
-        previous = json.loads(row["tuning_json"])
-        now = _iso()
-        connection.execute(
-            "UPDATE rules SET tuning_json=?, proposed_condition='', updated_at=? WHERE rule_name=?",
-            (json.dumps(empty_tuning), now, rule_name),
-        )
         _record_audit(
             connection,
             "rule_tuning_reset",
@@ -2439,16 +3026,39 @@ def list_audit(
 
 
 def _normalize_alert(alert_id: str, rule_name: str, event: dict[str, Any], timestamp: str) -> dict[str, Any]:
-    datasource = "email" if rule_name == EMAIL_RULE else "sysmon"
-    details = dict(event) if isinstance(event, dict) else {"content": str(event)}
+    ev = event if isinstance(event, dict) else {}
+    os_hint = str(ev.get("_os") or ev.get("_product") or "").lower()
+    svc_hint = str(ev.get("_service") or "").lower()
+    ch_hint = str(ev.get("Channel") or "").lower()
+    srule = _SIGMA_BY_NAME.get(rule_name)
+    rmeta = RULE_METADATA.get(rule_name)
+    if rule_name == EMAIL_RULE or os_hint == "email" or (srule is not None and srule.product == "email") or str(ev.get("datasource") or "").lower() == "email":
+        datasource = "email"
+    elif os_hint == "linux" or svc_hint == "auditd" or "linux" in ch_hint or (srule is not None and srule.product == "linux"):
+        datasource = "auditd" if svc_hint == "auditd" else "linux"
+    elif os_hint == "network" or ev.get("_product") == "zeek" or (srule is not None and srule.product == "zeek"):
+        datasource = "zeek"
+    else:
+        datasource = "sysmon"
+    details = dict(ev) if ev else {"content": str(event)}
     details["alert_id"] = alert_id
-    details["host.name"] = _event_host({}, event if isinstance(event, dict) else {})
-    details.setdefault("sender", _text(_first(event, "sender", "email.sender", "from"), 320))
-    details.setdefault("recipient", _text(_first(event, "recipient", "email.recipient", "to"), 320))
-    details.setdefault("subject", _text(_first(event, "subject", "email.subject"), 500))
-    details.setdefault("process.name", _basename(_first(event, "process.name", "process_name", "Image", "NewProcessName")))
-    details.setdefault("process.parent.name", _basename(_first(event, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName")))
-    details.setdefault("process.command_line", _text(_first(event, "process.command_line", "command_line", "CommandLine", "ProcessCommandLine"), 2000))
+    details["host.name"] = _event_host({}, ev)
+    details.setdefault("event_code", _get_event_code(ev))
+    if srule is not None:
+        details.setdefault("rule_id", f"SIGMA-{srule.rule_id[:8].upper()}")
+        details.setdefault("rule_mitre_tactic", srule.tactic)
+        details.setdefault("rule_mitre_technique", ", ".join(srule.techniques))
+        details.setdefault("rule_bucket", f"{srule.bucket[0]}:{srule.bucket[1]}")
+    elif rmeta is not None:
+        details.setdefault("rule_id", rmeta.get("rule_id", ""))
+        details.setdefault("rule_mitre_tactic", rmeta.get("mitre_tactic", ""))
+        details.setdefault("rule_mitre_technique", rmeta.get("mitre_technique", ""))
+    details.setdefault("sender", _text(_first(ev, "sender", "email.sender", "from"), 320))
+    details.setdefault("recipient", _text(_first(ev, "recipient", "email.recipient", "to"), 320))
+    details.setdefault("subject", _text(_first(ev, "subject", "email.subject"), 500))
+    details.setdefault("process.name", _basename(_first(ev, "process.name", "process_name", "Image", "exe", "NewProcessName", "comm")))
+    details.setdefault("process.parent.name", _basename(_first(ev, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName")))
+    details.setdefault("process.command_line", _text(_first(ev, "process.command_line", "command_line", "CommandLine", "ProcessCommandLine", "proctitle"), 2000))
     return {
         "datasource": datasource,
         "timestamp": timestamp,

@@ -24,12 +24,11 @@ AND DOCTYPE(ar OR cp OR re)
 AND LANGUAGE(english)
 ```
 
-### Q2. Playbook-Based Access Control (PBAC) & Least-Privilege Tool Sandboxing for Agents
+### Q2b. Agent Access Control & Least-Privilege Sandboxing *(Narrowed — replaces overly broad Q2)*
 ```text
 TITLE-ABS-KEY(
-  ("large language model*" OR "LLM*" OR "AI agent*" OR "autonomous agent*")
-  AND ("access control" OR "least privilege" OR "capability*" OR "sandboxing" OR "tool-use" OR "tool invocation" OR "privilege separation" OR "policy enforcement" OR "playbook*")
-  AND ("security" OR "cybersecurity" OR "tool*" OR "API*" OR "gateway")
+  ("LLM agent*" OR "AI agent*" OR "LLM-based agent*" OR "language model agent*" OR "agentic" OR "tool-calling" OR "tool use")
+  AND ("access control" OR "least privilege" OR "privilege separation" OR "policy enforcement" OR "sandbox*" OR "information flow control" OR "privilege control")
 )
 AND PUBYEAR > 2021
 AND DOCTYPE(ar OR cp)
@@ -48,11 +47,11 @@ AND DOCTYPE(ar OR cp)
 AND LANGUAGE(english)
 ```
 
-### Q4. LLM Confidence Calibration, ECE & Conformal Prediction in Cybersecurity
+### Q4b. Confidence Calibration, ECE & Conformal Prediction in Security *(Narrowed — replaces overly broad Q4)*
 ```text
 TITLE-ABS-KEY(
-  ("confidence calibration" OR "expected calibration error" OR "overconfidence" OR "conformal prediction" OR "uncertainty quantification" OR "selective classification")
-  AND ("large language model*" OR "LLM*" OR "intrusion detection" OR "alert triage" OR "SOC" OR "cybersecurity")
+  ("confidence calibration" OR "calibration error" OR "calibrated confidence" OR "conformal prediction" OR "uncertainty quantification" OR "selective classification" OR "abstention" OR "reject option")
+  AND ("intrusion detection" OR "alert triage" OR "security operation*" OR "SOC" OR "malware" OR "phishing" OR "cybersecurity" OR "threat detection")
 )
 AND PUBYEAR > 2020
 AND DOCTYPE(ar OR cp)
@@ -62,7 +61,7 @@ AND LANGUAGE(english)
 ### Q5. Agent Memory Poisoning & Threat-Intelligence / IOC Store Integrity
 ```text
 TITLE-ABS-KEY(
-  ("memory poisoning" OR "knowledge poisoning" OR "RAG poisoning" OR "data poisoning" OR "backdoor*")
+  ("memory poisoning" OR "knowledge poisoning" OR "knowledge corruption" OR "RAG poisoning" OR "data poisoning" OR "backdoor*")
   AND ("LLM agent*" OR "AI agent*" OR "retrieval-augmented" OR "threat intelligence" OR "indicator* of compromise" OR "IOC*")
 )
 AND PUBYEAR > 2021
@@ -82,14 +81,14 @@ AND DOCTYPE(ar OR cp)
 AND LANGUAGE(english)
 ```
 
-### Q7. SOC Benchmarks & Datasets (MITRE ATT&CK / OTRF / APT29 / Splunk BOTS / Phishing)
+### Q7c. LLM Benchmarks × SOC Tasks *(Narrowed — replaces polluted Q7)*
 ```text
 TITLE-ABS-KEY(
-  ("MITRE ATT&CK" OR "OTRF" OR "Security-Datasets" OR "Mordor" OR "APT29" OR "BOTS" OR "Splunk")
-  AND ("benchmark*" OR "dataset*" OR "evaluation")
-  AND ("SOC" OR "alert triage" OR "SIEM" OR "LLM*" OR "Sysmon")
+  ("LLM*" OR "large language model*" OR "AI agent*")
+  AND ("benchmark*")
+  AND ("security operation*" OR "SOC analyst*" OR "threat hunting" OR "incident response" OR "alert triage" OR "log analysis" OR "Sysmon")
 )
-AND PUBYEAR > 2020
+AND PUBYEAR > 2022
 AND DOCTYPE(ar OR cp)
 AND LANGUAGE(english)
 ```

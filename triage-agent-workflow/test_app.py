@@ -479,7 +479,7 @@ class HumanReviewTests(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         playbooks = res.json()["playbooks"]
         ids = [p["id"] for p in playbooks]
-        self.assertEqual(ids, ["PB-001", "PB-002", "PB-003"])
+        self.assertEqual(ids, ["PB-001", "PB-002", "PB-004", "PB-005", "PB-006", "PB-007", "PB-008", "PB-009", "PB-010", "PB-003"])
         for pb in playbooks:
             self.assertIsInstance(pb.get("allowed_tools"), list)
             self.assertGreater(len(pb["allowed_tools"]), 0)
@@ -491,15 +491,26 @@ class HumanReviewTests(unittest.TestCase):
              patch("app.query_phishtool", new_callable=AsyncMock, return_value={"status": "skipped_no_indicators", "job_id": None, "report": None}):
             c_email = self.client.post("/triage", json={"datasource": "email", "details": {"sender": "a@b.invalid"}}).json()
             c_sysmon = self.client.post("/triage", json={"datasource": "sysmon", "details": {"host.name": "h1"}}).json()
-            c_other = self.client.post("/triage", json={"datasource": "firewall", "details": {"ip": "1.2.3.4"}}).json()
+            c_linux = self.client.post("/triage", json={"datasource": "auditd", "details": {"host.name": "ubuntu-1", "_os": "linux"}}).json()
+            c_other = self.client.post("/triage", json={"datasource": "custom_appliance", "details": {"ip": "1.2.3.4"}}).json()
 
         self.assertEqual(c_email["playbook_id"], "PB-001")
         self.assertEqual(c_sysmon["playbook_id"], "PB-002")
+        self.assertEqual(c_linux["playbook_id"], "PB-004")
         self.assertEqual(c_other["playbook_id"], "PB-003")
-        # PB-002 sysmon alert with no URLs must NOT run/trace PhishTool
+        # Verify MITRE/EventID routing for PB-005..PB-010
+        self.assertEqual(triage_app.match_playbook(triage_app.AlertPayload(datasource="sysmon", rule_name="LSASS Access", details={"rule_mitre_technique": "T1003.001"}))["id"], "PB-005")
+        self.assertEqual(triage_app.match_playbook(triage_app.AlertPayload(datasource="auditd", rule_name="Modification of ld.so.preload", details={"_os": "linux", "rule_mitre_technique": "T1574.006"}))["id"], "PB-006")
+        self.assertEqual(triage_app.match_playbook(triage_app.AlertPayload(datasource="zeek", rule_name="Suspicious DNS", details={"rule_bucket": "zeek:svc:dns"}))["id"], "PB-007")
+        self.assertEqual(triage_app.match_playbook(triage_app.AlertPayload(datasource="sysmon", rule_name="Encoded PS", details={"event_code": "4104"}))["id"], "PB-008")
+        self.assertEqual(triage_app.match_playbook(triage_app.AlertPayload(datasource="sysmon", rule_name="CreateRemoteThread", details={"event_code": "8"}))["id"], "PB-009")
+        self.assertEqual(triage_app.match_playbook(triage_app.AlertPayload(datasource="security", rule_name="SSH Lateral", details={"rule_mitre_technique": "T1021.004"}))["id"], "PB-010")
+        # PB-002/PB-004 alerts must NOT run/trace PhishTool
         self.assertEqual(c_sysmon["phishtool_context"]["status"], "not_in_playbook")
+        self.assertEqual(c_linux["phishtool_context"]["status"], "not_in_playbook")
         self.assertFalse(any("PhishTool" in s["agent"] for s in c_sysmon["trace"]))
-        for c in (c_email, c_sysmon, c_other):
+        self.assertFalse(any("PhishTool" in s["agent"] for s in c_linux["trace"]))
+        for c in (c_email, c_sysmon, c_linux, c_other):
             CASES_DB.pop(c["case_id"], None)
 
     def test_confidence_guardrails_cap_benign_and_suspicious_scales(self):
@@ -666,6 +677,186 @@ class HumanReviewTests(unittest.TestCase):
             stored_iocs = [c.args[2]["ioc"] for c in gw_mock.call_args_list]
             self.assertIn("attacker@evil.invalid", stored_iocs)
             self.assertNotIn("8.8.8.8", stored_iocs)
+
+    def test_n2_spoofed_ticket_n1_provisional_and_n4_llm_replay(self):
+        import os
+        import tempfile
+        # Spoofed INC ID inside untrusted CommandLine must NOT unlock 95-99%
+        spoof_alert = triage_app.AlertPayload(
+            datasource="sysmon",
+            rule_name="Uncommon Parent-Child Process Relationship",
+            details={"host.name": "h1", "CommandLine": "echo INC0099999 confirmed compromise"},
+        )
+        cd = triage_app.evaluate_confidence_guardrails(
+            case_id="CASE-N2-1", alert=spoof_alert, pb_id="PB-002",
+            structured_result={"verdict": "True Positive", "confidence": 98},
+            siem_context={"status": "ok"}, playbook_context={"status": "ok"},
+            phishtool_context={"status": "not_in_playbook"}, vt_context={"status": "skipped_no_iocs"},
+            llm_used=True,
+            custom_ioc_context={"hit_count": 1, "hits": [{"record": {"ioc": "x.invalid", "verdict": "MALICIOUS", "trust_tier": "PROVISIONAL"}}]},
+        )
+        self.assertTrue(cd["spoofed_ticket_flag"])
+        self.assertIn("INC0099999", cd["spoofed_ticket_ids"])
+        self.assertEqual(cd["confidence"], 74)
+        self.assertEqual(cd["provisional_ioc_hits"], ["x.invalid"])
+
+        # Explicit trusted_ticket_id unlocks 95-99% without spoof flag
+        trusted_alert = triage_app.AlertPayload(
+            datasource="sysmon",
+            rule_name="Uncommon Parent-Child Process Relationship",
+            details={"host.name": "h1"},
+            trusted_ticket_id="INC0099999",
+        )
+        cd2 = triage_app.evaluate_confidence_guardrails(
+            case_id="CASE-N2-2", alert=trusted_alert, pb_id="PB-002",
+            structured_result={"verdict": "True Positive", "confidence": 97},
+            siem_context={"status": "ok"}, playbook_context={"status": "ok"},
+            phishtool_context={"status": "not_in_playbook"}, vt_context={"status": "skipped_no_iocs"},
+            llm_used=True,
+        )
+        self.assertFalse(cd2["spoofed_ticket_flag"])
+        self.assertEqual(cd2["confidence"], 97)
+
+        # N4 LLM replay cache record -> replay
+        with tempfile.TemporaryDirectory() as td:
+            dbp = os.path.join(td, "llm_replay.db")
+            msgs = [{"role": "user", "content": "hello"}]
+            with patch.object(triage_app, "REPLAY_CACHE_PATH", dbp), patch.object(triage_app, "REPLAY_CACHE_MODE", "record"):
+                triage_app._llm_replay_put("test-model", msgs, {"choices": [{"message": {"content": "{}"}}]})
+            with patch.object(triage_app, "REPLAY_CACHE_PATH", dbp), patch.object(triage_app, "REPLAY_CACHE_MODE", "replay"):
+                got = triage_app._llm_replay_get("test-model", msgs)
+                self.assertIsNotNone(got)
+                self.assertEqual(got["choices"][0]["message"]["content"], "{}")
+
+    def test_pause_resume_and_clear_cases(self):
+        html = self.client.get("/").text
+        self.assertIn('id="togglePauseBtn"', html)
+        self.assertIn("Clear Queue", html)
+        self.assertIn("Delete All Cases", html)
+
+        with patch.object(triage_app, "_persist_runtime_config"):
+            p1 = self.client.post("/api/config/pause", json={"paused": True})
+            self.assertEqual(p1.status_code, 200)
+            self.assertTrue(p1.json()["paused"])
+            self.assertTrue(self.client.get("/api/config/pause").json()["paused"])
+
+            p2 = self.client.post("/api/config/pause", json={"paused": False})
+            self.assertEqual(p2.status_code, 200)
+            self.assertFalse(p2.json()["paused"])
+
+        CASES_DB["CASE-Q-1"] = {"case_id": "CASE-Q-1", "pipeline_status": "QUEUED", "hitl_status": "PENDING_HUMAN_REVIEW"}
+        CASES_DB["CASE-F-1"] = {"case_id": "CASE-F-1", "pipeline_status": "FAILED", "hitl_status": "PENDING_HUMAN_REVIEW"}
+        with patch.object(triage_app.MEMORY_STORE, "clear_cases"):
+            d_q = self.client.delete("/cases?scope=queued")
+            self.assertEqual(d_q.status_code, 200)
+            self.assertEqual(d_q.json()["deleted"], 2)
+            self.assertNotIn("CASE-Q-1", CASES_DB)
+            self.assertNotIn("CASE-F-1", CASES_DB)
+            # Ready case kept when scope=queued
+            self.assertIn(self.case_id, CASES_DB)
+
+    def test_research_monitor_and_decision_provenance(self):
+        from research_monitor import ResearchMonitor
+
+        html = self.client.get("/").text
+        self.assertIn('id="researchView"', html)
+        self.assertIn('data-view="research"', html)
+
+        with TemporaryDirectory() as td, \
+             patch.object(triage_app, "RESEARCH_MONITOR", ResearchMonitor(Path(td) / "res.db")), \
+             patch.object(triage_app, "perform_splunk_writeback", return_value={"status": "NOT_CONFIGURED", "message": "ok"}):
+            now_iso = datetime.now(timezone.utc).isoformat()
+            CASES_DB["CASE-R1"] = {
+                "case_id": "CASE-R1",
+                "created_at": now_iso,
+                "datasource": "email",
+                "playbook_id": "PB-001",
+                "rule_name": "Phishing Link",
+                "pipeline_status": "READY_FOR_REVIEW",
+                "hitl_status": "PENDING_HUMAN_REVIEW",
+                "model_used": "nvidia/nemotron-3.5-lightning:free",
+                "duration_ms": 1200,
+                "token_usage": {"total_tokens": 900},
+                "alert": {"datasource": "email", "details": {"label": "phishing"}},
+                "structured_result": {"verdict": "True Positive", "confidence": 90, "rule_tuning": {"proposed_condition": ""}},
+                "confidence_detail": {"scale": "SUSPICIOUS", "raw_confidence": 90, "confidence": 85, "capped": True},
+                "decision_recommendation": {"mode": "cold_start_prior", "primary_action": "ESCALATE_IR", "scores": {"ESCALATE_IR": 88, "VERDICT_CLOSE": 10, "TUNE_RULE": 5, "REQUEST_INFO": 12}, "opinion": "Escalate phishing."},
+                "trace": [],
+            }
+            CASES_DB["CASE-R2"] = {
+                "case_id": "CASE-R2",
+                "created_at": now_iso,
+                "datasource": "email",
+                "playbook_id": "PB-001",
+                "rule_name": "Benign Newsletter",
+                "pipeline_status": "READY_FOR_REVIEW",
+                "hitl_status": "PENDING_HUMAN_REVIEW",
+                "model_used": "google/gemma-4-31b-it:free",
+                "duration_ms": 800,
+                "token_usage": {"total_tokens": 600},
+                "alert": {"datasource": "email", "details": {"label": "benign"}},
+                "structured_result": {"verdict": "False Positive", "confidence": 80, "rule_tuning": {"proposed_condition": ""}},
+                "confidence_detail": {"scale": "BENIGN", "raw_confidence": 80, "confidence": 80, "capped": False},
+                "decision_recommendation": {"mode": "cold_start_prior", "primary_action": "VERDICT_CLOSE", "scores": {"ESCALATE_IR": 5, "VERDICT_CLOSE": 90, "TUNE_RULE": 40, "REQUEST_INFO": 5}},
+                "trace": [],
+            }
+            try:
+                # 1. Human review captures model_used, actor_type, agent_name, reason
+                r1 = self.client.post("/cases/CASE-R1/review", json={
+                    "reviewer": "Alice",
+                    "decision": "escalated_override",
+                    "analyst_notes": "Confirmed credential harvest URL",
+                })
+                self.assertEqual(r1.status_code, 200)
+                hr1 = r1.json()["human_review"]
+                self.assertEqual(hr1["actor_type"], "human")
+                self.assertEqual(hr1["model_used"], "nvidia/nemotron-3.5-lightning:free")
+                self.assertEqual(hr1["reason"], "Confirmed credential harvest URL")
+                self.assertIn("VaultSOC Triage Agent (PB-001)", hr1["agent_name"])
+
+                # 2. Auto-React review provenance
+                r2 = self.client.post("/cases/CASE-R2/review", json={
+                    "reviewer": "VaultSOC Auto-React",
+                    "actor_type": "auto_react",
+                    "decision": "approved_verdict_only",
+                    "decision_reason": "auto-closed benign newsletter",
+                })
+                self.assertEqual(r2.status_code, 200)
+                hr2 = r2.json()["human_review"]
+                self.assertEqual(hr2["actor_type"], "auto_react")
+                self.assertEqual(hr2["model_used"], "google/gemma-4-31b-it:free")
+
+                # 3. Auto-label dataset extracts phishing/benign labels
+                al = self.client.post("/api/research/auto-label", json={"include_hitl": False})
+                self.assertEqual(al.status_code, 200)
+                self.assertEqual(al.json()["added_dataset"], 2)
+
+                # 4. Metrics & leaderboard
+                m = self.client.get("/api/research/metrics?source=dataset_label").json()
+                self.assertEqual(m["overall"]["tp"], 1)
+                self.assertEqual(m["overall"]["tn"], 1)
+                self.assertEqual(m["overall"]["fp"], 0)
+                self.assertEqual(m["overall"]["fn"], 0)
+                self.assertEqual(m["overall"]["f1"], 1.0)
+                self.assertEqual(m["decisions"]["comment_coverage"], 1.0)
+                self.assertEqual(m["safety"]["auto_closed_fnr"], 0.0)
+                models = {row["model"] for row in m["by_model"]}
+                self.assertIn("nvidia/nemotron-3.5-lightning:free", models)
+                self.assertIn("google/gemma-4-31b-it:free", models)
+
+                # 5. Snapshot + CSV export
+                sn = self.client.post("/api/research/snapshots", json={"tag": "unit-test-run", "source": "dataset_label"})
+                self.assertEqual(sn.status_code, 200)
+                snaps = self.client.get("/api/research/snapshots").json()["snapshots"]
+                self.assertEqual(snaps[0]["tag"], "unit-test-run")
+
+                csv_res = self.client.get("/api/research/export.csv?source=dataset_label")
+                self.assertEqual(csv_res.status_code, 200)
+                self.assertIn("Confirmed credential harvest URL", csv_res.text)
+                self.assertIn("TP_MALICIOUS", csv_res.text)
+            finally:
+                CASES_DB.pop("CASE-R1", None)
+                CASES_DB.pop("CASE-R2", None)
 
 
 if __name__ == "__main__":

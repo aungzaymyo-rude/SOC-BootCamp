@@ -8,7 +8,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py .
+COPY app.py memory_store.py decision_agent.py research_monitor.py ./
 
 RUN useradd --system --uid 10003 --create-home triage \
  && mkdir -p /app/data \

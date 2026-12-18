@@ -1,0 +1,4432 @@
+{
+  "generated_at": "2026-12-18T07:22:00Z",
+  "config": {
+    "levels": [
+      "critical",
+      "high",
+      "informational",
+      "low",
+      "medium"
+    ],
+    "products": [
+      "linux",
+      "windows",
+      "zeek"
+    ],
+    "limit_per_archive": 0
+  },
+  "engine_stats": {
+    "loaded_rules": 2640,
+    "by_product": {
+      "linux": 196,
+      "windows": 2423,
+      "zeek": 21
+    },
+    "by_level": {
+      "medium": 1111,
+      "high": 1240,
+      "critical": 61,
+      "informational": 16,
+      "low": 212
+    },
+    "bucket_count": 78,
+    "top_buckets": {
+      "windows:cat:process_creation": 1192,
+      "windows:cat:registry_set": 207,
+      "windows:cat:file_event": 167,
+      "windows:cat:ps_script": 165,
+      "windows:svc:security": 145,
+      "linux:cat:process_creation": 123,
+      "windows:cat:image_load": 101,
+      "windows:svc:system": 63,
+      "linux:svc:auditd": 53,
+      "windows:cat:network_connection": 51,
+      "windows:cat:ps_module": 33,
+      "windows:cat:registry_event": 32,
+      "windows:cat:dns_query": 23,
+      "windows:svc:application": 23,
+      "windows:cat:process_access": 23
+    },
+    "skipped_reasons": {
+      "filtered_product": 442,
+      "missing_product": 63,
+      "missing_category_and_service": 16,
+      "unsupported_modifier": 3
+    }
+  },
+  "load_seconds": 7.903,
+  "total_events": 1172321,
+  "total_parse_fail": 12,
+  "total_hits": 37270,
+  "unique_rules_fired": 197,
+  "unique_rules_fired_by_product": {
+    "windows": 175,
+    "linux": 22
+  },
+  "total_seconds": 150.553,
+  "events_per_sec": 7786.8,
+  "product_events": {
+    "zeek": 965,
+    "unknown": 760,
+    "windows": 939456,
+    "linux": 231140
+  },
+  "product_hits": {
+    "windows": 36849,
+    "linux": 421
+  },
+  "techniques_potential": 331,
+  "techniques_triggered": 101,
+  "techniques_triggered_list": [
+    "T1003",
+    "T1003.001",
+    "T1003.002",
+    "T1003.003",
+    "T1003.004",
+    "T1003.005",
+    "T1003.006",
+    "T1006",
+    "T1007",
+    "T1016",
+    "T1021",
+    "T1021.002",
+    "T1021.003",
+    "T1021.006",
+    "T1027",
+    "T1027.004",
+    "T1033",
+    "T1036",
+    "T1036.005",
+    "T1040",
+    "T1046",
+    "T1047",
+    "T1048.003",
+    "T1049",
+    "T1053.002",
+    "T1053.005",
+    "T1055.011",
+    "T1056.001",
+    "T1057",
+    "T1059",
+    "T1059.001",
+    "T1059.004",
+    "T1059.005",
+    "T1069",
+    "T1069.001",
+    "T1069.002",
+    "T1070.003",
+    "T1070.004",
+    "T1070.006",
+    "T1078",
+    "T1082",
+    "T1083",
+    "T1087",
+    "T1087.001",
+    "T1087.002",
+    "T1098",
+    "T1105",
+    "T1106",
+    "T1110.001",
+    "T1112",
+    "T1113",
+    "T1114.001",
+    "T1115",
+    "T1120",
+    "T1132.001",
+    "T1134.001",
+    "T1134.002",
+    "T1136.001",
+    "T1140",
+    "T1201",
+    "T1202",
+    "T1203",
+    "T1204",
+    "T1204.002",
+    "T1217",
+    "T1218",
+    "T1218.010",
+    "T1218.011",
+    "T1482",
+    "T1485",
+    "T1489",
+    "T1490",
+    "T1497.001",
+    "T1531",
+    "T1546.003",
+    "T1547.001",
+    "T1547.006",
+    "T1548",
+    "T1548.002",
+    "T1552.004",
+    "T1554",
+    "T1556.002",
+    "T1560.001",
+    "T1564",
+    "T1564.003",
+    "T1564.004",
+    "T1567",
+    "T1569",
+    "T1569.002",
+    "T1570",
+    "T1574.001",
+    "T1574.006",
+    "T1584",
+    "T1587",
+    "T1588.002",
+    "T1592.004",
+    "T1615",
+    "T1620",
+    "T1685",
+    "T1685.001",
+    "T1686.003"
+  ],
+  "noisy_rule_count_gt_500": 6,
+  "high_signal_fired_count": 149,
+  "datasets": [
+    {
+      "group": "windows_zeek",
+      "name": "apt29_day1_zeek_nashua.zip",
+      "events": 1725,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.173,
+      "events_per_sec": 9965.3
+    },
+    {
+      "group": "windows_zeek",
+      "name": "apt29_evals_day1_manual.zip",
+      "events": 196081,
+      "parse_fail": 0,
+      "total_hits": 3007,
+      "unique_rules_fired": 85,
+      "seconds": 24.4,
+      "events_per_sec": 8036.1
+    },
+    {
+      "group": "windows_zeek",
+      "name": "apt29_evals_day2_manual.zip",
+      "events": 587286,
+      "parse_fail": 0,
+      "total_hits": 3709,
+      "unique_rules_fired": 95,
+      "seconds": 95.125,
+      "events_per_sec": 6173.8
+    },
+    {
+      "group": "windows_zeek",
+      "name": "apt3_caldera_day1.tar.gz",
+      "events": 101904,
+      "parse_fail": 0,
+      "total_hits": 29891,
+      "unique_rules_fired": 62,
+      "seconds": 12.498,
+      "events_per_sec": 8153.8
+    },
+    {
+      "group": "windows_zeek",
+      "name": "log4shell_sysmon_java.zip",
+      "events": 487,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.039,
+      "events_per_sec": 12406.1
+    },
+    {
+      "group": "windows_zeek",
+      "name": "lsass_campaign_01_logonpasswords.zip",
+      "events": 53698,
+      "parse_fail": 0,
+      "total_hits": 242,
+      "unique_rules_fired": 28,
+      "seconds": 5.626,
+      "events_per_sec": 9544.3
+    },
+    {
+      "group": "linux",
+      "name": "malware_cyclopsblink_sysmon",
+      "technique": "S1004",
+      "format": "sysmon_linux",
+      "events": 80458,
+      "parse_fail": 0,
+      "total_hits": 7,
+      "unique_rules_fired": 5,
+      "seconds": 4.303,
+      "events_per_sec": 18698.1
+    },
+    {
+      "group": "linux",
+      "name": "malware_acidrain_sysmon",
+      "technique": "S1125",
+      "format": "sysmon_linux",
+      "events": 15453,
+      "parse_fail": 10,
+      "total_hits": 210,
+      "unique_rules_fired": 5,
+      "seconds": 0.922,
+      "events_per_sec": 16758.0
+    },
+    {
+      "group": "linux",
+      "name": "malware_awfulshred_sysmon",
+      "technique": "S1047",
+      "format": "sysmon_linux",
+      "events": 31564,
+      "parse_fail": 0,
+      "total_hits": 16,
+      "unique_rules_fired": 6,
+      "seconds": 1.686,
+      "events_per_sec": 18726.2
+    },
+    {
+      "group": "linux",
+      "name": "T1003.008_etc_shadow_sysmon",
+      "technique": "T1003.008",
+      "format": "sysmon_linux",
+      "events": 11109,
+      "parse_fail": 0,
+      "total_hits": 4,
+      "unique_rules_fired": 2,
+      "seconds": 0.602,
+      "events_per_sec": 18450.1
+    },
+    {
+      "group": "linux",
+      "name": "T1014_medusa_rootkit_sysmon",
+      "technique": "T1014",
+      "format": "sysmon_linux",
+      "events": 7,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.001,
+      "events_per_sec": 7099.8
+    },
+    {
+      "group": "linux",
+      "name": "T1021.004_ssh_lateral_sysmon",
+      "technique": "T1021.004",
+      "format": "sysmon_linux",
+      "events": 1,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.0,
+      "events_per_sec": 2036.0
+    },
+    {
+      "group": "linux",
+      "name": "T1027_obfuscated_sysmon",
+      "technique": "T1027",
+      "format": "sysmon_linux",
+      "events": 15,
+      "parse_fail": 0,
+      "total_hits": 10,
+      "unique_rules_fired": 2,
+      "seconds": 0.003,
+      "events_per_sec": 5176.2
+    },
+    {
+      "group": "linux",
+      "name": "T1053.002_at_exec_sysmon",
+      "technique": "T1053.002",
+      "format": "sysmon_linux",
+      "events": 53953,
+      "parse_fail": 2,
+      "total_hits": 6,
+      "unique_rules_fired": 3,
+      "seconds": 2.849,
+      "events_per_sec": 18940.0
+    },
+    {
+      "group": "linux",
+      "name": "T1053.003_cron_auditd",
+      "technique": "T1053.003",
+      "format": "auditd",
+      "events": 20,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.007,
+      "events_per_sec": 2791.2
+    },
+    {
+      "group": "linux",
+      "name": "T1055.008_ptrace_auditd",
+      "technique": "T1055.008",
+      "format": "auditd",
+      "events": 12,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.002,
+      "events_per_sec": 7169.2
+    },
+    {
+      "group": "linux",
+      "name": "T1059.004_discovery_sysmon",
+      "technique": "T1059.004",
+      "format": "sysmon_linux",
+      "events": 2447,
+      "parse_fail": 0,
+      "total_hits": 112,
+      "unique_rules_fired": 5,
+      "seconds": 0.311,
+      "events_per_sec": 7856.7
+    },
+    {
+      "group": "linux",
+      "name": "T1082_sysinfo_sysmon",
+      "technique": "T1082",
+      "format": "sysmon_linux",
+      "events": 1,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.001,
+      "events_per_sec": 1448.3
+    },
+    {
+      "group": "linux",
+      "name": "T1098.004_ssh_config_auditd",
+      "technique": "T1098.004",
+      "format": "auditd",
+      "events": 8,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.002,
+      "events_per_sec": 5123.8
+    },
+    {
+      "group": "linux",
+      "name": "T1105_curl_ingress_sysmon",
+      "technique": "T1105",
+      "format": "sysmon_linux",
+      "events": 34,
+      "parse_fail": 0,
+      "total_hits": 38,
+      "unique_rules_fired": 2,
+      "seconds": 0.01,
+      "events_per_sec": 3336.8
+    },
+    {
+      "group": "linux",
+      "name": "T1136.001_useradd_auditd",
+      "technique": "T1136.001",
+      "format": "auditd",
+      "events": 111,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.007,
+      "events_per_sec": 16317.3
+    },
+    {
+      "group": "linux",
+      "name": "T1140_base64_auditd",
+      "technique": "T1140",
+      "format": "auditd",
+      "events": 7,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.001,
+      "events_per_sec": 4727.0
+    },
+    {
+      "group": "linux",
+      "name": "T1190_outbound_java_sysmon",
+      "technique": "T1190",
+      "format": "sysmon_linux",
+      "events": 12216,
+      "parse_fail": 0,
+      "total_hits": 4,
+      "unique_rules_fired": 3,
+      "seconds": 0.679,
+      "events_per_sec": 17999.1
+    },
+    {
+      "group": "linux",
+      "name": "T1485_dd_overwrite_auditd",
+      "technique": "T1485",
+      "format": "auditd",
+      "events": 1,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.0,
+      "events_per_sec": 2014.0
+    },
+    {
+      "group": "linux",
+      "name": "T1547.006_insmod_auditd",
+      "technique": "T1547.006",
+      "format": "auditd",
+      "events": 2,
+      "parse_fail": 0,
+      "total_hits": 2,
+      "unique_rules_fired": 1,
+      "seconds": 0.001,
+      "events_per_sec": 3772.3
+    },
+    {
+      "group": "linux",
+      "name": "T1548.001_chmod_suid_sysmon",
+      "technique": "T1548.001",
+      "format": "sysmon_linux",
+      "events": 23649,
+      "parse_fail": 0,
+      "total_hits": 1,
+      "unique_rules_fired": 1,
+      "seconds": 1.294,
+      "events_per_sec": 18280.8
+    },
+    {
+      "group": "linux",
+      "name": "T1556.003_ebpf_auditd",
+      "technique": "T1556.003",
+      "format": "auditd",
+      "events": 30,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.003,
+      "events_per_sec": 10727.2
+    },
+    {
+      "group": "linux",
+      "name": "T1562.001_audit_cfg_auditd",
+      "technique": "T1562.001",
+      "format": "auditd",
+      "events": 11,
+      "parse_fail": 0,
+      "total_hits": 7,
+      "unique_rules_fired": 1,
+      "seconds": 0.002,
+      "events_per_sec": 5702.9
+    },
+    {
+      "group": "linux",
+      "name": "T1562.012_daemon_end_auditd",
+      "technique": "T1562.012",
+      "format": "auditd",
+      "events": 3,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.0,
+      "events_per_sec": 6517.9
+    },
+    {
+      "group": "linux",
+      "name": "T1572_ngrok_c2_sysmon",
+      "technique": "T1572",
+      "format": "sysmon_linux",
+      "events": 13,
+      "parse_fail": 0,
+      "total_hits": 0,
+      "unique_rules_fired": 0,
+      "seconds": 0.002,
+      "events_per_sec": 8210.9
+    },
+    {
+      "group": "linux",
+      "name": "T1574.006_ld_preload_auditd",
+      "technique": "T1574.006",
+      "format": "auditd",
+      "events": 9,
+      "parse_fail": 0,
+      "total_hits": 3,
+      "unique_rules_fired": 1,
+      "seconds": 0.001,
+      "events_per_sec": 8778.6
+    },
+    {
+      "group": "linux",
+      "name": "T1620_memfd_create_auditd",
+      "technique": "T1620",
+      "format": "auditd",
+      "events": 6,
+      "parse_fail": 0,
+      "total_hits": 1,
+      "unique_rules_fired": 1,
+      "seconds": 0.001,
+      "events_per_sec": 9053.4
+    }
+  ],
+  "top_25_loudest_rules": [
+    {
+      "rule_id": "41025fd7-0466-4650-a813-574aaacbe7f4",
+      "title": "Malicious PowerShell Scripts - PoshModule",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 11358,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 11358
+      }
+    },
+    {
+      "rule_id": "8ff28fdd-e2fa-4dfa-aeda-ef3d61c62090",
+      "title": "Suspicious PowerShell Invocations - Specific - PowerShell Module",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 8984,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 8984
+      }
+    },
+    {
+      "rule_id": "de41232e-12e8-49fa-86bc-c05c7e722df9",
+      "title": "Suspicious PowerShell Download - PoshModule",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 8984,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 8984
+      }
+    },
+    {
+      "rule_id": "64e8e417-c19a-475a-8d19-98ea705394cc",
+      "title": "Alternate PowerShell Hosts - PowerShell Module",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 3961,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 3000,
+        "apt29_evals_day1_manual.zip": 954,
+        "apt3_caldera_day1.tar.gz": 7
+      }
+    },
+    {
+      "rule_id": "1ddc1472-8e52-4f7d-9f11-eab14fc171f5",
+      "title": "PowerShell Decompress Commands",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1140"
+      ],
+      "hits": 620,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 620
+      }
+    },
+    {
+      "rule_id": "0badd08f-c6a3-4630-90d3-6875cca440be",
+      "title": "User Logoff Event",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:svc:security",
+      "tactic": "Impact",
+      "techniques": [
+        "T1531"
+      ],
+      "hits": 539,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 237,
+        "apt29_evals_day2_manual.zip": 217,
+        "apt3_caldera_day1.tar.gz": 84,
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "bef0bc5a-b9ae-425d-85c6-7b2d705980c6",
+      "title": "Python Initiated Connection",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:network_connection",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1046"
+      ],
+      "hits": 348,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 348
+      }
+    },
+    {
+      "rule_id": "7047d730-036f-4f40-b9d8-1c63e36d5e62",
+      "title": "Potential Binary Or Script Dropper Via PowerShell",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Persistence",
+      "techniques": [],
+      "hits": 294,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 292,
+        "apt29_evals_day2_manual.zip": 1,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "166e9c50-8cd9-44af-815d-d1f0c0e90dde",
+      "title": "Suspicious Svchost Process Access",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685.001"
+      ],
+      "hits": 226,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 152,
+        "apt29_evals_day1_manual.zip": 74
+      }
+    },
+    {
+      "rule_id": "30aed7b6-d2c1-4eaf-9382-b6bc43e50c57",
+      "title": "File Deletion",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1070.004"
+      ],
+      "hits": 194,
+      "datasets": {
+        "malware_acidrain_sysmon": 185,
+        "malware_awfulshred_sysmon": 6,
+        "T1053.002_at_exec_sysmon": 2,
+        "malware_cyclopsblink_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "09706624-b7f6-455d-9d02-adee024cee1d",
+      "title": "HackTool - CobaltStrike BOF Injection Pattern",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Execution",
+      "techniques": [
+        "T1106",
+        "T1685"
+      ],
+      "hits": 129,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 129
+      }
+    },
+    {
+      "rule_id": "c3e5c1b1-45e9-4632-b242-27939c170239",
+      "title": "Sysmon Blocked File Shredding",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:svc:sysmon",
+      "tactic": "Defense Impairment",
+      "techniques": [],
+      "hits": 98,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 98
+      }
+    },
+    {
+      "rule_id": "3037d961-21e9-4732-b27a-637bcc7bf539",
+      "title": "Suspicious High IntegrityLevel Conhost Legacy Option",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1202"
+      ],
+      "hits": 92,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 77,
+        "apt29_evals_day1_manual.zip": 6,
+        "apt3_caldera_day1.tar.gz": 5,
+        "apt29_evals_day2_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "d29ada0f-af45-4f27-8f32-f7b77c3dbc4e",
+      "title": "HackTool - SysmonEnte Execution",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685.001"
+      ],
+      "hits": 62,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 38,
+        "apt29_evals_day1_manual.zip": 24
+      }
+    },
+    {
+      "rule_id": "b45e3d6f-42c6-47d8-a478-df6bd6cf534c",
+      "title": "Local System Accounts Discovery Attempt - Linux",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1087.001"
+      ],
+      "hits": 51,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 43,
+        "malware_acidrain_sysmon": 3,
+        "T1003.008_etc_shadow_sysmon": 3,
+        "malware_cyclopsblink_sysmon": 1,
+        "malware_awfulshred_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "f62176f3-8128-4faa-bf6c-83261322e5eb",
+      "title": "Malicious PowerShell Keywords",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 50,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 39,
+        "apt29_evals_day2_manual.zip": 9,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "d3feb4ee-ff1d-4d3d-bd10-5b28a238cc72",
+      "title": "File and Directory Discovery - Linux",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1083"
+      ],
+      "hits": 50,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 38,
+        "malware_acidrain_sysmon": 10,
+        "malware_cyclopsblink_sysmon": 1,
+        "malware_awfulshred_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "f4bbd493-b796-416e-bbf2-121235348529",
+      "title": "Non Interactive PowerShell Process Spawned",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 49,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 25,
+        "apt3_caldera_day1.tar.gz": 14,
+        "apt29_evals_day2_manual.zip": 10
+      }
+    },
+    {
+      "rule_id": "ac7102b4-9e1e-4802-9b4f-17c5524c015c",
+      "title": "New PowerShell Instance Created",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:cat:pipe_created",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 44,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 16,
+        "apt3_caldera_day1.tar.gz": 15,
+        "apt29_evals_day2_manual.zip": 12,
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "ea34fb97-e2c4-4afb-810f-785e4459b194",
+      "title": "Curl Usage on Linux",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1105"
+      ],
+      "hits": 34,
+      "datasets": {
+        "T1105_curl_ingress_sysmon": 34
+      }
+    },
+    {
+      "rule_id": "d223b46b-5621-4037-88fe-fda32eead684",
+      "title": "New Root or CA or AuthRoot Certificate to Store",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Impact",
+      "techniques": [
+        "T1490"
+      ],
+      "hits": 32,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 29,
+        "apt29_evals_day1_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "af4c87ce-bdda-4215-b998-15220772e993",
+      "title": "Suspicious Process Discovery With Get-Process",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1057"
+      ],
+      "hits": 29,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 14,
+        "apt3_caldera_day1.tar.gz": 9,
+        "apt29_evals_day1_manual.zip": 6
+      }
+    },
+    {
+      "rule_id": "12ba6a38-adb3-4d6b-91ba-a7fb248e3199",
+      "title": "Password Policy Enumerated",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:security",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1201"
+      ],
+      "hits": 29,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 17,
+        "apt29_evals_day1_manual.zip": 11,
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "403ed92c-b7ec-4edd-9947-5b535ee12d46",
+      "title": "Crontab Enumeration",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1007"
+      ],
+      "hits": 29,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 29
+      }
+    },
+    {
+      "rule_id": "4a1b6da0-d94f-4fc3-98fc-2d9cb9e5ee76",
+      "title": "Potentially Suspicious AccessMask Requested From LSASS",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:security",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.001"
+      ],
+      "hits": 28,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 12,
+        "apt29_evals_day1_manual.zip": 11,
+        "apt3_caldera_day1.tar.gz": 4,
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    }
+  ],
+  "fired_linux_rules": [
+    {
+      "rule_id": "30aed7b6-d2c1-4eaf-9382-b6bc43e50c57",
+      "title": "File Deletion",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1070.004"
+      ],
+      "hits": 194,
+      "datasets": {
+        "malware_acidrain_sysmon": 185,
+        "malware_awfulshred_sysmon": 6,
+        "T1053.002_at_exec_sysmon": 2,
+        "malware_cyclopsblink_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "b45e3d6f-42c6-47d8-a478-df6bd6cf534c",
+      "title": "Local System Accounts Discovery Attempt - Linux",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1087.001"
+      ],
+      "hits": 51,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 43,
+        "malware_acidrain_sysmon": 3,
+        "T1003.008_etc_shadow_sysmon": 3,
+        "malware_cyclopsblink_sysmon": 1,
+        "malware_awfulshred_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "d3feb4ee-ff1d-4d3d-bd10-5b28a238cc72",
+      "title": "File and Directory Discovery - Linux",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1083"
+      ],
+      "hits": 50,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 38,
+        "malware_acidrain_sysmon": 10,
+        "malware_cyclopsblink_sysmon": 1,
+        "malware_awfulshred_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "ea34fb97-e2c4-4afb-810f-785e4459b194",
+      "title": "Curl Usage on Linux",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1105"
+      ],
+      "hits": 34,
+      "datasets": {
+        "T1105_curl_ingress_sysmon": 34
+      }
+    },
+    {
+      "rule_id": "403ed92c-b7ec-4edd-9947-5b535ee12d46",
+      "title": "Crontab Enumeration",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1007"
+      ],
+      "hits": 29,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 29
+      }
+    },
+    {
+      "rule_id": "42df45e7-e6e9-43b5-8f26-bec5b39cc239",
+      "title": "System Information Discovery",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1082"
+      ],
+      "hits": 19,
+      "datasets": {
+        "malware_acidrain_sysmon": 9,
+        "malware_awfulshred_sysmon": 5,
+        "malware_cyclopsblink_sysmon": 3,
+        "T1059.004_discovery_sysmon": 1,
+        "T1190_outbound_java_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "e2072cab-8c9a-459b-b63c-40ae79e27031",
+      "title": "Decode Base64 Encoded Text",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1027"
+      ],
+      "hits": 9,
+      "datasets": {
+        "T1027_obfuscated_sysmon": 9
+      }
+    },
+    {
+      "rule_id": "977ef627-4539-4875-adf4-ed8f780c4922",
+      "title": "Auditing Configuration Changes on Linux Host",
+      "product": "linux",
+      "level": "high",
+      "bucket": "linux:svc:auditd",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685"
+      ],
+      "hits": 7,
+      "datasets": {
+        "T1562.001_audit_cfg_auditd": 7
+      }
+    },
+    {
+      "rule_id": "676381a6-15ca-4d73-a9c8-6a22e970b90d",
+      "title": "Local Groups Discovery Attempt - Linux",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1069.001"
+      ],
+      "hits": 4,
+      "datasets": {
+        "malware_acidrain_sysmon": 3,
+        "malware_cyclopsblink_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "00b90cc1-17ec-402c-96ad-3a8117d7a582",
+      "title": "Suspicious Curl File Upload - Linux",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1105",
+        "T1567"
+      ],
+      "hits": 4,
+      "datasets": {
+        "T1105_curl_ingress_sysmon": 4
+      }
+    },
+    {
+      "rule_id": "d2d642d7-b393-43fe-bae4-e81ed5915c4b",
+      "title": "Scheduled Task/Job At",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1053.002"
+      ],
+      "hits": 3,
+      "datasets": {
+        "T1053.002_at_exec_sysmon": 3
+      }
+    },
+    {
+      "rule_id": "4b3cb710-5e83-4715-8c45-8b2b5b3e5751",
+      "title": "Modification of ld.so.preload",
+      "product": "linux",
+      "level": "high",
+      "bucket": "linux:svc:auditd",
+      "tactic": "Execution",
+      "techniques": [
+        "T1574.006"
+      ],
+      "hits": 3,
+      "datasets": {
+        "T1574.006_ld_preload_auditd": 3
+      }
+    },
+    {
+      "rule_id": "de25eeb8-3655-4643-ac3a-b662d3f26b6b",
+      "title": "Disable Or Stop Services",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1489",
+        "T1685"
+      ],
+      "hits": 2,
+      "datasets": {
+        "malware_awfulshred_sysmon": 2
+      }
+    },
+    {
+      "rule_id": "0f79c4d2-4e1f-4683-9c36-b5469a665e06",
+      "title": "Access of Sudoers File Content",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Reconnaissance",
+      "techniques": [
+        "T1592.004"
+      ],
+      "hits": 2,
+      "datasets": {
+        "T1003.008_etc_shadow_sysmon": 1,
+        "T1059.004_discovery_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "6104e693-a7d6-4891-86cb-49a258523559",
+      "title": "Bash Interactive Shell",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [],
+      "hits": 2,
+      "datasets": {
+        "T1190_outbound_java_sysmon": 2
+      }
+    },
+    {
+      "rule_id": "106d7cbd-80ff-4985-b682-a7043e5acb72",
+      "title": "Loading of Kernel Module via Insmod",
+      "product": "linux",
+      "level": "high",
+      "bucket": "linux:svc:auditd",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1547.006"
+      ],
+      "hits": 2,
+      "datasets": {
+        "T1547.006_insmod_auditd": 2
+      }
+    },
+    {
+      "rule_id": "e7bd1cfa-b446-4c88-8afb-403bcd79e3fa",
+      "title": "System Network Discovery - Linux",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1016"
+      ],
+      "hits": 1,
+      "datasets": {
+        "malware_awfulshred_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "30bcce26-51c5-49f2-99c8-7b59e3af36c7",
+      "title": "Execution Of Script Located In Potentially Suspicious Directory",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [],
+      "hits": 1,
+      "datasets": {
+        "T1027_obfuscated_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "312b42b1-bded-4441-8b58-163a3af58775",
+      "title": "Potentially Suspicious Execution From Tmp Folder",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1036"
+      ],
+      "hits": 1,
+      "datasets": {
+        "T1053.002_at_exec_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "83dcd9f6-9ca8-4af7-a16e-a1c7a6b51871",
+      "title": "Linux Reverse Shell Indicator",
+      "product": "linux",
+      "level": "critical",
+      "bucket": "linux:cat:network_connection",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.004"
+      ],
+      "hits": 1,
+      "datasets": {
+        "T1190_outbound_java_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "ed447910-bc30-4575-a598-3a2e49516a7a",
+      "title": "Linux Setuid Capability Set on a Binary via Setcap Utility",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1548",
+        "T1554"
+      ],
+      "hits": 1,
+      "datasets": {
+        "T1548.001_chmod_suid_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "a39d7fa7-3fbd-4dc2-97e1-d87f546b1bbc",
+      "title": "Program Executions in Suspicious Folders",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:svc:auditd",
+      "tactic": "Resource Development",
+      "techniques": [
+        "T1584",
+        "T1587"
+      ],
+      "hits": 1,
+      "datasets": {
+        "T1620_memfd_create_auditd": 1
+      }
+    }
+  ],
+  "fired_zeek_rules": [],
+  "all_fired_rules": [
+    {
+      "rule_id": "41025fd7-0466-4650-a813-574aaacbe7f4",
+      "title": "Malicious PowerShell Scripts - PoshModule",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 11358,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 11358
+      }
+    },
+    {
+      "rule_id": "8ff28fdd-e2fa-4dfa-aeda-ef3d61c62090",
+      "title": "Suspicious PowerShell Invocations - Specific - PowerShell Module",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 8984,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 8984
+      }
+    },
+    {
+      "rule_id": "de41232e-12e8-49fa-86bc-c05c7e722df9",
+      "title": "Suspicious PowerShell Download - PoshModule",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 8984,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 8984
+      }
+    },
+    {
+      "rule_id": "64e8e417-c19a-475a-8d19-98ea705394cc",
+      "title": "Alternate PowerShell Hosts - PowerShell Module",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 3961,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 3000,
+        "apt29_evals_day1_manual.zip": 954,
+        "apt3_caldera_day1.tar.gz": 7
+      }
+    },
+    {
+      "rule_id": "1ddc1472-8e52-4f7d-9f11-eab14fc171f5",
+      "title": "PowerShell Decompress Commands",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1140"
+      ],
+      "hits": 620,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 620
+      }
+    },
+    {
+      "rule_id": "0badd08f-c6a3-4630-90d3-6875cca440be",
+      "title": "User Logoff Event",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:svc:security",
+      "tactic": "Impact",
+      "techniques": [
+        "T1531"
+      ],
+      "hits": 539,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 237,
+        "apt29_evals_day2_manual.zip": 217,
+        "apt3_caldera_day1.tar.gz": 84,
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "bef0bc5a-b9ae-425d-85c6-7b2d705980c6",
+      "title": "Python Initiated Connection",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:network_connection",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1046"
+      ],
+      "hits": 348,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 348
+      }
+    },
+    {
+      "rule_id": "7047d730-036f-4f40-b9d8-1c63e36d5e62",
+      "title": "Potential Binary Or Script Dropper Via PowerShell",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Persistence",
+      "techniques": [],
+      "hits": 294,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 292,
+        "apt29_evals_day2_manual.zip": 1,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "166e9c50-8cd9-44af-815d-d1f0c0e90dde",
+      "title": "Suspicious Svchost Process Access",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685.001"
+      ],
+      "hits": 226,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 152,
+        "apt29_evals_day1_manual.zip": 74
+      }
+    },
+    {
+      "rule_id": "30aed7b6-d2c1-4eaf-9382-b6bc43e50c57",
+      "title": "File Deletion",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1070.004"
+      ],
+      "hits": 194,
+      "datasets": {
+        "malware_acidrain_sysmon": 185,
+        "malware_awfulshred_sysmon": 6,
+        "T1053.002_at_exec_sysmon": 2,
+        "malware_cyclopsblink_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "09706624-b7f6-455d-9d02-adee024cee1d",
+      "title": "HackTool - CobaltStrike BOF Injection Pattern",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Execution",
+      "techniques": [
+        "T1106",
+        "T1685"
+      ],
+      "hits": 129,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 129
+      }
+    },
+    {
+      "rule_id": "c3e5c1b1-45e9-4632-b242-27939c170239",
+      "title": "Sysmon Blocked File Shredding",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:svc:sysmon",
+      "tactic": "Defense Impairment",
+      "techniques": [],
+      "hits": 98,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 98
+      }
+    },
+    {
+      "rule_id": "3037d961-21e9-4732-b27a-637bcc7bf539",
+      "title": "Suspicious High IntegrityLevel Conhost Legacy Option",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1202"
+      ],
+      "hits": 92,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 77,
+        "apt29_evals_day1_manual.zip": 6,
+        "apt3_caldera_day1.tar.gz": 5,
+        "apt29_evals_day2_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "d29ada0f-af45-4f27-8f32-f7b77c3dbc4e",
+      "title": "HackTool - SysmonEnte Execution",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685.001"
+      ],
+      "hits": 62,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 38,
+        "apt29_evals_day1_manual.zip": 24
+      }
+    },
+    {
+      "rule_id": "b45e3d6f-42c6-47d8-a478-df6bd6cf534c",
+      "title": "Local System Accounts Discovery Attempt - Linux",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1087.001"
+      ],
+      "hits": 51,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 43,
+        "malware_acidrain_sysmon": 3,
+        "T1003.008_etc_shadow_sysmon": 3,
+        "malware_cyclopsblink_sysmon": 1,
+        "malware_awfulshred_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "f62176f3-8128-4faa-bf6c-83261322e5eb",
+      "title": "Malicious PowerShell Keywords",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 50,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 39,
+        "apt29_evals_day2_manual.zip": 9,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "d3feb4ee-ff1d-4d3d-bd10-5b28a238cc72",
+      "title": "File and Directory Discovery - Linux",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1083"
+      ],
+      "hits": 50,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 38,
+        "malware_acidrain_sysmon": 10,
+        "malware_cyclopsblink_sysmon": 1,
+        "malware_awfulshred_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "f4bbd493-b796-416e-bbf2-121235348529",
+      "title": "Non Interactive PowerShell Process Spawned",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 49,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 25,
+        "apt3_caldera_day1.tar.gz": 14,
+        "apt29_evals_day2_manual.zip": 10
+      }
+    },
+    {
+      "rule_id": "ac7102b4-9e1e-4802-9b4f-17c5524c015c",
+      "title": "New PowerShell Instance Created",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:cat:pipe_created",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 44,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 16,
+        "apt3_caldera_day1.tar.gz": 15,
+        "apt29_evals_day2_manual.zip": 12,
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "ea34fb97-e2c4-4afb-810f-785e4459b194",
+      "title": "Curl Usage on Linux",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1105"
+      ],
+      "hits": 34,
+      "datasets": {
+        "T1105_curl_ingress_sysmon": 34
+      }
+    },
+    {
+      "rule_id": "d223b46b-5621-4037-88fe-fda32eead684",
+      "title": "New Root or CA or AuthRoot Certificate to Store",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Impact",
+      "techniques": [
+        "T1490"
+      ],
+      "hits": 32,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 29,
+        "apt29_evals_day1_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "af4c87ce-bdda-4215-b998-15220772e993",
+      "title": "Suspicious Process Discovery With Get-Process",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1057"
+      ],
+      "hits": 29,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 14,
+        "apt3_caldera_day1.tar.gz": 9,
+        "apt29_evals_day1_manual.zip": 6
+      }
+    },
+    {
+      "rule_id": "12ba6a38-adb3-4d6b-91ba-a7fb248e3199",
+      "title": "Password Policy Enumerated",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:security",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1201"
+      ],
+      "hits": 29,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 17,
+        "apt29_evals_day1_manual.zip": 11,
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "403ed92c-b7ec-4edd-9947-5b535ee12d46",
+      "title": "Crontab Enumeration",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1007"
+      ],
+      "hits": 29,
+      "datasets": {
+        "T1059.004_discovery_sysmon": 29
+      }
+    },
+    {
+      "rule_id": "4a1b6da0-d94f-4fc3-98fc-2d9cb9e5ee76",
+      "title": "Potentially Suspicious AccessMask Requested From LSASS",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:security",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.001"
+      ],
+      "hits": 28,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 12,
+        "apt29_evals_day1_manual.zip": 11,
+        "apt3_caldera_day1.tar.gz": 4,
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "69bd9b97-2be2-41b6-9816-fb08757a4d1a",
+      "title": "Potentially Suspicious Execution From Parent Process In Public Folder",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059",
+        "T1564"
+      ],
+      "hits": 28,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 28
+      }
+    },
+    {
+      "rule_id": "a982fc9c-6333-4ffb-a51d-addb04e8b529",
+      "title": "Windows Defender Exclusions Added - Registry",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685"
+      ],
+      "hits": 26,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 13,
+        "apt29_evals_day2_manual.zip": 13
+      }
+    },
+    {
+      "rule_id": "87e3c4e8-a6a8-4ad9-bb4f-46e7ff99a180",
+      "title": "Change PowerShell Policies to an Insecure Level",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 24,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 14,
+        "apt29_evals_day2_manual.zip": 8,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "4096a49c-7de4-4da0-a230-c66ccd56ea5a",
+      "title": "Suspicious PowerShell Get Current User",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1033"
+      ],
+      "hits": 22,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 12,
+        "apt3_caldera_day1.tar.gz": 6,
+        "apt29_evals_day1_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "1f49f2ab-26bc-48b3-96cc-dcffbc93eadf",
+      "title": "Potential Suspicious PowerShell Keywords",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 22,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 13,
+        "apt29_evals_day2_manual.zip": 6,
+        "apt29_evals_day1_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "13acf386-b8c6-4fe0-9a6e-c4756b974698",
+      "title": "Remote PowerShell Sessions Network Connections (WinRM)",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:svc:security",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 22,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 18,
+        "apt29_evals_day1_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "c539afac-c12a-46ed-b1bd-5a5567c9f045",
+      "title": "Potential Remote PowerShell Session Initiated",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:network_connection",
+      "tactic": "Execution",
+      "techniques": [
+        "T1021.006",
+        "T1059.001"
+      ],
+      "hits": 22,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 18,
+        "apt29_evals_day1_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "403c2cc0-7f6b-4925-9423-bfa573bed7eb",
+      "title": "Suspicious PowerShell Download - Powershell Script",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 21,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 16,
+        "apt3_caldera_day1.tar.gz": 5
+      }
+    },
+    {
+      "rule_id": "b3ad3c0f-c949-47a1-a30e-b0491ccae876",
+      "title": "Uncommon Connection to Active Directory Web Services",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:network_connection",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1087"
+      ],
+      "hits": 20,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 10,
+        "apt29_evals_day2_manual.zip": 10
+      }
+    },
+    {
+      "rule_id": "7cccd811-7ae9-4ebe-9afd-cb5c406b824b",
+      "title": "Potential Execution of Sysinternals Tools",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Resource Development",
+      "techniques": [
+        "T1588.002"
+      ],
+      "hits": 20,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 20
+      }
+    },
+    {
+      "rule_id": "b5de0c9a-6f19-43e0-af4e-55ad01f550af",
+      "title": "Unsigned DLL Loaded by Windows Utility",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:image_load",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1218.010",
+        "T1218.011"
+      ],
+      "hits": 20,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 19,
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "42df45e7-e6e9-43b5-8f26-bec5b39cc239",
+      "title": "System Information Discovery",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1082"
+      ],
+      "hits": 19,
+      "datasets": {
+        "malware_acidrain_sysmon": 9,
+        "malware_awfulshred_sysmon": 5,
+        "malware_cyclopsblink_sysmon": 3,
+        "T1059.004_discovery_sysmon": 1,
+        "T1190_outbound_java_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "89819aa4-bbd6-46bc-88ec-c7f7fe30efa6",
+      "title": "Malicious PowerShell Commandlets - ScriptBlock",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001",
+        "T1069",
+        "T1069.001",
+        "T1069.002",
+        "T1087",
+        "T1087.001",
+        "T1087.002",
+        "T1482"
+      ],
+      "hits": 17,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 11,
+        "apt29_evals_day2_manual.zip": 4,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "a29c1813-ab1f-4dde-b489-330b952e91ae",
+      "title": "Suspicious Network Command",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1016"
+      ],
+      "hits": 17,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 12,
+        "lsass_campaign_01_logonpasswords.zip": 5
+      }
+    },
+    {
+      "rule_id": "52d8b0c6-53d6-439a-9e41-52ad442ad9ad",
+      "title": "First Time Seen Remote Named Pipe",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:svc:security",
+      "tactic": "Lateral Movement",
+      "techniques": [
+        "T1021.002"
+      ],
+      "hits": 16,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 16
+      }
+    },
+    {
+      "rule_id": "178e615d-e666-498b-9630-9ed363038101",
+      "title": "Elevated System Shell Spawned From Uncommon Parent Location",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059"
+      ],
+      "hits": 15,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 7,
+        "apt29_evals_day2_manual.zip": 7,
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "fb843269-508c-4b76-8b8d-88679db22ce7",
+      "title": "Suspicious Execution of Powershell with Base64",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 15,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 10,
+        "apt3_caldera_day1.tar.gz": 3,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "2dbd9d3d-9e27-42a8-b8df-f13825c6c3d5",
+      "title": "WebDav Client Execution Via Rundll32.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Exfiltration",
+      "techniques": [
+        "T1048.003"
+      ],
+      "hits": 14,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 10,
+        "apt29_evals_day2_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "36210e0d-5b19-485d-a087-c096088885f0",
+      "title": "Suspicious PowerShell Parameter Substring",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 13,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 8,
+        "apt3_caldera_day1.tar.gz": 3,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "25ffa65d-76d8-4da5-a832-3f2b0136e133",
+      "title": "PUA - Sysinternal Tool Execution - Registry",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Resource Development",
+      "techniques": [
+        "T1588.002"
+      ],
+      "hits": 13,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 10,
+        "apt29_evals_day2_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "c7da8edc-49ae-45a2-9e61-9fd860e4e73d",
+      "title": "PUA - Sysinternals Tools Execution - Registry",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Resource Development",
+      "techniques": [
+        "T1588.002"
+      ],
+      "hits": 13,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 10,
+        "apt29_evals_day2_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "7d0d0329-0ef1-4e84-a9f5-49500f9d7c6c",
+      "title": "Malicious PowerShell Commandlets - PoshModule",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001",
+        "T1069",
+        "T1069.001",
+        "T1069.002",
+        "T1087",
+        "T1087.001",
+        "T1087.002",
+        "T1482"
+      ],
+      "hits": 13,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 11,
+        "apt3_caldera_day1.tar.gz": 2
+      }
+    },
+    {
+      "rule_id": "baecf8fb-edbf-429f-9ade-31fc3f22b970",
+      "title": "Office Autorun Keys Modification",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1547.001"
+      ],
+      "hits": 13,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 13
+      }
+    },
+    {
+      "rule_id": "dcaa3f04-70c3-427a-80b4-b870d73c94c4",
+      "title": "Dynamic .NET Compilation Via Csc.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1027.004"
+      ],
+      "hits": 12,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 8,
+        "apt29_evals_day1_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "1027d292-dd87-4a1a-8701-2abe04d7783c",
+      "title": "PSScriptPolicyTest Creation By Uncommon Process",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Stealth",
+      "techniques": [],
+      "hits": 12,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 6,
+        "apt29_evals_day1_manual.zip": 4,
+        "apt3_caldera_day1.tar.gz": 2
+      }
+    },
+    {
+      "rule_id": "734f8d9b-42b8-41b2-bcf5-abaf49d5a3c8",
+      "title": "Remote PowerShell Session Host Process (WinRM)",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1021.006",
+        "T1059.001"
+      ],
+      "hits": 12,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 10,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "7b836d7f-179c-4ba4-90a7-a7e60afb48e6",
+      "title": "Execute Invoke-command on Remote Host",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Lateral Movement",
+      "techniques": [
+        "T1021.006"
+      ],
+      "hits": 12,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 6,
+        "apt3_caldera_day1.tar.gz": 5,
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "ae7fbf8e-f3cb-49fd-8db4-5f3bed522c71",
+      "title": "Suspicious PowerShell Invocations - Specific",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 12,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 10,
+        "apt3_caldera_day1.tar.gz": 2
+      }
+    },
+    {
+      "rule_id": "ad1f4bb9-8dfb-4765-adb6-2a7cfb6c0f94",
+      "title": "Suspicious WSMAN Provider Image Loads",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:image_load",
+      "tactic": "Execution",
+      "techniques": [
+        "T1021.003",
+        "T1059.001"
+      ],
+      "hits": 10,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 6,
+        "apt29_evals_day1_manual.zip": 3,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "e36941d0-c0f0-443f-bc6f-cb2952eb69ea",
+      "title": "PowerShell Module File Created",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Persistence",
+      "techniques": [],
+      "hits": 10,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 10
+      }
+    },
+    {
+      "rule_id": "fdb62a13-9a81-4e5c-a38f-ea93a16f6d7c",
+      "title": "PowerShell Base64 Encoded FromBase64String Cmdlet",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001",
+        "T1140"
+      ],
+      "hits": 10,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 8,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "502b42de-4306-40b4-9596-6f590c81f073",
+      "title": "Local Accounts Discovery",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1033",
+        "T1087.001"
+      ],
+      "hits": 10,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 6,
+        "apt29_evals_day2_manual.zip": 2,
+        "apt3_caldera_day1.tar.gz": 2
+      }
+    },
+    {
+      "rule_id": "d95de845-b83c-4a9a-8a6a-4fc802ebf6c0",
+      "title": "Suspicious Group And Account Reconnaissance Activity Using Net.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1087.001",
+        "T1087.002"
+      ],
+      "hits": 10,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 10
+      }
+    },
+    {
+      "rule_id": "02030f2f-6199-49ec-b258-ea71b07e03dc",
+      "title": "Malicious PowerShell Commandlets - ProcessCreation",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001",
+        "T1069",
+        "T1069.001",
+        "T1069.002",
+        "T1087",
+        "T1087.001",
+        "T1087.002",
+        "T1482"
+      ],
+      "hits": 10,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 10
+      }
+    },
+    {
+      "rule_id": "f50f3c09-557d-492d-81db-9064a8d4e211",
+      "title": "Suspicious Execution Of Renamed Sysinternals Tools - Registry",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Resource Development",
+      "techniques": [
+        "T1588.002"
+      ],
+      "hits": 9,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 6,
+        "apt29_evals_day2_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "7b434893-c57d-4f41-908d-6a17bf1ae98f",
+      "title": "Network Connection Initiated From Process Located In Potentially Suspicious Or Uncommon Location",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:network_connection",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1105"
+      ],
+      "hits": 9,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 9
+      }
+    },
+    {
+      "rule_id": "e2072cab-8c9a-459b-b63c-40ae79e27031",
+      "title": "Decode Base64 Encoded Text",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1027"
+      ],
+      "hits": 9,
+      "datasets": {
+        "T1027_obfuscated_sysmon": 9
+      }
+    },
+    {
+      "rule_id": "fdfcbd78-48f1-4a4b-90ac-d82241e368c5",
+      "title": "PsExec Service Execution",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [],
+      "hits": 8,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 8
+      }
+    },
+    {
+      "rule_id": "dae8171c-5ec6-4396-b210-8466585b53e9",
+      "title": "SCM Database Privileged Operation",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:security",
+      "tactic": "Privilege Escalation",
+      "techniques": [
+        "T1548"
+      ],
+      "hits": 8,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 8
+      }
+    },
+    {
+      "rule_id": "189e3b02-82b2-4b90-9662-411eb64486d4",
+      "title": "Potential Invoke-Mimikatz PowerShell Script",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003"
+      ],
+      "hits": 8,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 5,
+        "apt29_evals_day2_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "692f0bec-83ba-4d04-af7e-e884a96059b6",
+      "title": "Potential WMI Lateral Movement WmiPrvSE Spawned PowerShell",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1047",
+        "T1059.001"
+      ],
+      "hits": 8,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 8
+      }
+    },
+    {
+      "rule_id": "a642964e-bead-4bed-8910-1bb4d63e3b4d",
+      "title": "HackTool - Mimikatz Execution",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.001",
+        "T1003.002",
+        "T1003.004",
+        "T1003.005",
+        "T1003.006"
+      ],
+      "hits": 8,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 4,
+        "apt3_caldera_day1.tar.gz": 4
+      }
+    },
+    {
+      "rule_id": "941e5c45-cda7-4864-8cea-bbb7458d194a",
+      "title": "Suspicious Remote Logon with Explicit Credentials",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:security",
+      "tactic": "Initial Access",
+      "techniques": [
+        "T1078"
+      ],
+      "hits": 8,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 8
+      }
+    },
+    {
+      "rule_id": "79f4ede3-402e-41c8-bc3e-ebbf5f162581",
+      "title": "HackTool - Empire PowerShell Launch Parameters",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 8,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 8
+      }
+    },
+    {
+      "rule_id": "03d83090-8cba-44a0-b02f-0b756a050306",
+      "title": "Potential WinAPI Calls Via PowerShell Scripts",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001",
+        "T1106",
+        "T1620"
+      ],
+      "hits": 8,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 8
+      }
+    },
+    {
+      "rule_id": "7f4c43f9-b1a5-4c7d-b24a-b41bf3a3ebf2",
+      "title": "Registry Tampering by Potentially Suspicious Processes",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:registry_event",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.005",
+        "T1112"
+      ],
+      "hits": 8,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 8
+      }
+    },
+    {
+      "rule_id": "60936b49-fca0-4f32-993d-7415edcf9a5d",
+      "title": "New Application in AppCompat",
+      "product": "windows",
+      "level": "informational",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Execution",
+      "techniques": [
+        "T1204.002"
+      ],
+      "hits": 7,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 4,
+        "lsass_campaign_01_logonpasswords.zip": 2,
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "962fe167-e48d-4fd6-9974-11e5b9a5d6d1",
+      "title": "LSASS Access From Non System Account",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:security",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.001"
+      ],
+      "hits": 7,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 3,
+        "apt29_evals_day1_manual.zip": 2,
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "1cf465a1-2609-4c15-9b66-c32dbe4bfd67",
+      "title": "Legitimate Application Writing Files In Uncommon Location",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1105",
+        "T1218"
+      ],
+      "hits": 7,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 6,
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "65236ec7-ace0-4f0c-82fd-737b04fd4dcb",
+      "title": "EVTX Created In Uncommon Location",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685.001"
+      ],
+      "hits": 7,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 7
+      }
+    },
+    {
+      "rule_id": "977ef627-4539-4875-adf4-ed8f780c4922",
+      "title": "Auditing Configuration Changes on Linux Host",
+      "product": "linux",
+      "level": "high",
+      "bucket": "linux:svc:auditd",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685"
+      ],
+      "hits": 7,
+      "datasets": {
+        "T1562.001_audit_cfg_auditd": 7
+      }
+    },
+    {
+      "rule_id": "e4a74e34-ecde-4aab-b2fb-9112dd01aed0",
+      "title": "Dynamic CSharp Compile Artefact",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1027.004"
+      ],
+      "hits": 6,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 4,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "092bc4b9-3d1d-43b4-a6b4-8c8acd83522f",
+      "title": "PowerShell Core DLL Loaded By Non PowerShell Process",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:image_load",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 6,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 3,
+        "apt29_evals_day1_manual.zip": 2,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "a4824fca-976f-4964-b334-0621379e84c4",
+      "title": "Potential File Overwrite Via Sysinternals SDelete",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Impact",
+      "techniques": [
+        "T1485"
+      ],
+      "hits": 6,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 6
+      }
+    },
+    {
+      "rule_id": "5ef9853e-4d0e-4a70-846f-a9ca37d876da",
+      "title": "Potential Credential Dumping Activity Via LSASS",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.001"
+      ],
+      "hits": 6,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 3,
+        "apt29_evals_day2_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "db809f10-56ce-4420-8c86-d6a7d793c79c",
+      "title": "Potential Defense Evasion Via Raw Disk Access By Uncommon Tools",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:raw_access_thread",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1006"
+      ],
+      "hits": 6,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 3,
+        "apt29_evals_day2_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "f772cee9-b7c2-4cb2-8f07-49870adc02e0",
+      "title": "Malicious Nishang PowerShell Commandlets",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 6,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 3,
+        "apt3_caldera_day1.tar.gz": 3
+      }
+    },
+    {
+      "rule_id": "c31364f7-8be6-4b77-8483-dd2b5a7b69a3",
+      "title": "Import PowerShell Modules From Suspicious Directories - ProcCreation",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 6,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 6
+      }
+    },
+    {
+      "rule_id": "efdd8dd5-cee8-4e59-9390-7d4d5e4dd6f6",
+      "title": "Suspicious Program Names",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059"
+      ],
+      "hits": 6,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 6
+      }
+    },
+    {
+      "rule_id": "96f697b0-b499-4e5d-9908-a67bec11cdb6",
+      "title": "Removal of Potential COM Hijacking Registry Keys",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:registry_delete",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1112"
+      ],
+      "hits": 5,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 3,
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "0b7889b4-5577-4521-a60a-3376ee7f9f7b",
+      "title": "WMI Persistence",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:wmi",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1546.003"
+      ],
+      "hits": 5,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 3,
+        "apt29_evals_day1_manual.zip": 1,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "313fbb0a-a341-4682-848d-6d6f8c4fab7c",
+      "title": "Suspicious PowerShell WindowStyle Option",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1564.003"
+      ],
+      "hits": 5,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 4,
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "da2738f2-fadb-4394-afa7-0a0674885afa",
+      "title": "Sdclt Child Processes",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Privilege Escalation",
+      "techniques": [
+        "T1548.002"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2,
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "730fc21b-eaff-474b-ad23-90fd265d4988",
+      "title": "Psexec Execution",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1021",
+        "T1569"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "259e5a6a-b8d2-4c38-86e2-26c5e651361d",
+      "title": "PsExec Service File Creation",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Execution",
+      "techniques": [
+        "T1569.002"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "c3a99af4-35a9-4668-879e-c09aeb4f2bdf",
+      "title": "Rundll32 Execution With Uncommon DLL Extension",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1218.011"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2,
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "d3c3861d-c504-4c77-ba55-224ba82d0118",
+      "title": "New Network Trace Capture Started Via Netsh.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1040"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2,
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "b26647de-4feb-4283-af6b-6117661283c5",
+      "title": "Powershell Suspicious Win32_PnPEntity",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1120"
+      ],
+      "hits": 4,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 2,
+        "apt29_evals_day2_manual.zip": 1,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "75e33ce3-ae32-4dcc-9aa8-a2a3029d6f84",
+      "title": "Office Application Initiated Network Connection To Non-Local IP",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:network_connection",
+      "tactic": "Execution",
+      "techniques": [
+        "T1203"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "cd219ff3-fa99-45d4-8380-a7d15116c6dc",
+      "title": "New User Created Via Net.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1136.001"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 4
+      }
+    },
+    {
+      "rule_id": "0ef56343-059e-4cb6-adc1-4c3c967c5e46",
+      "title": "Suspicious Execution of Systeminfo",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1082"
+      ],
+      "hits": 4,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 3,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "85b0b087-eddf-4a2b-b033-d771fa2b9775",
+      "title": "PowerShell Download and Execution Cradles",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 4
+      }
+    },
+    {
+      "rule_id": "09576804-7a05-458e-a817-eb718ca91f54",
+      "title": "Suspicious PowerShell IEX Execution Patterns",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 4,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 4
+      }
+    },
+    {
+      "rule_id": "536e2947-3729-478c-9903-745aaffe60d2",
+      "title": "Suspicious PowerShell Invocations - Specific - ProcessCreation",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [],
+      "hits": 4,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 4
+      }
+    },
+    {
+      "rule_id": "0e4164da-94bc-450d-a7be-a4b176179f1f",
+      "title": "Firewall Configuration Discovery Via Netsh.EXE",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1016"
+      ],
+      "hits": 4,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 4
+      }
+    },
+    {
+      "rule_id": "676381a6-15ca-4d73-a9c8-6a22e970b90d",
+      "title": "Local Groups Discovery Attempt - Linux",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1069.001"
+      ],
+      "hits": 4,
+      "datasets": {
+        "malware_acidrain_sysmon": 3,
+        "malware_cyclopsblink_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "00b90cc1-17ec-402c-96ad-3a8117d7a582",
+      "title": "Suspicious Curl File Upload - Linux",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1105",
+        "T1567"
+      ],
+      "hits": 4,
+      "datasets": {
+        "T1105_curl_ingress_sysmon": 4
+      }
+    },
+    {
+      "rule_id": "6ddab845-b1b8-49c2-bbf7-1a11967f64bc",
+      "title": "File Deleted Via Sysinternals SDelete",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:file_delete",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1070.004"
+      ],
+      "hits": 3,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "d4a11f63-2390-411c-9adf-d791fd152830",
+      "title": "Windows Screen Capture with CopyFromScreen",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Collection",
+      "techniques": [
+        "T1113"
+      ],
+      "hits": 3,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "00bb5bd5-1379-4fcf-a965-a5b6f7478064",
+      "title": "Windows Firewall Settings Have Been Changed",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:svc:firewall-as",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1686.003"
+      ],
+      "hits": 3,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1,
+        "apt29_evals_day2_manual.zip": 1,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "0f06a3a5-6a09-413f-8743-e6cf35561297",
+      "title": "WMI Event Subscription",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:wmi_event",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1546.003"
+      ],
+      "hits": 3,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "5af54681-df95-4c26-854f-2565e13cfab0",
+      "title": "Successful Account Login Via WMI",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:svc:security",
+      "tactic": "Execution",
+      "techniques": [
+        "T1047"
+      ],
+      "hits": 3,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 3
+      }
+    },
+    {
+      "rule_id": "21f9162c-5f5d-4b01-89a8-b705bd7d10ab",
+      "title": "Import PowerShell Modules From Suspicious Directories",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 3,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 3
+      }
+    },
+    {
+      "rule_id": "b69888d4-380c-45ce-9cf9-d9ce46e67821",
+      "title": "Hidden Executable In NTFS Alternate Data Stream",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:create_stream_hash",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1564.004"
+      ],
+      "hits": 3,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 3
+      }
+    },
+    {
+      "rule_id": "d2d642d7-b393-43fe-bae4-e81ed5915c4b",
+      "title": "Scheduled Task/Job At",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1053.002"
+      ],
+      "hits": 3,
+      "datasets": {
+        "T1053.002_at_exec_sysmon": 3
+      }
+    },
+    {
+      "rule_id": "4b3cb710-5e83-4715-8c45-8b2b5b3e5751",
+      "title": "Modification of ld.so.preload",
+      "product": "linux",
+      "level": "high",
+      "bucket": "linux:svc:auditd",
+      "tactic": "Execution",
+      "techniques": [
+        "T1574.006"
+      ],
+      "hits": 3,
+      "datasets": {
+        "T1574.006_ld_preload_auditd": 3
+      }
+    },
+    {
+      "rule_id": "46dd5308-4572-4d12-aa43-8938f0184d4f",
+      "title": "Bypass UAC Using DelegateExecute",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Privilege Escalation",
+      "techniques": [
+        "T1548.002"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1,
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "40f9af16-589d-4984-b78d-8c2aec023197",
+      "title": "Potential UAC Bypass Via Sdclt.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Privilege Escalation",
+      "techniques": [
+        "T1548.002"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1,
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "8fbf3271-1ef6-4e94-8210-03c2317947f6",
+      "title": "Cred Dump Tools Dropped Files",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.001",
+        "T1003.002",
+        "T1003.003",
+        "T1003.004",
+        "T1003.005"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "a24e5861-c6ca-4fde-a93c-ba9256feddf0",
+      "title": "Uncommon Process Access Rights For Target Image",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Privilege Escalation",
+      "techniques": [
+        "T1055.011"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "34f90d3c-c297-49e9-b26d-911b05a4866c",
+      "title": "Powershell Keylogging",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1056.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "ddcd88cb-7f62-4ce5-86f9-1704190feb0a",
+      "title": "Potential In-Memory Execution Using Reflection.Assembly",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1620"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "3a9b8c1e-5b2e-4f7a-9d1c-2a7f3b6e1c55",
+      "title": "RunMRU Registry Key Deletion - Registry",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:registry_delete",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1070.003"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "6f3e2987-db24-4c78-a860-b4f4095a7095",
+      "title": "Files Added To An Archive Using Rar.EXE",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Collection",
+      "techniques": [
+        "T1560.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "faa48cae-6b25-4f00-a094-08947fef582f",
+      "title": "Rar Usage with Password and Compression Level",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Collection",
+      "techniques": [
+        "T1560.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "5bb68627-3198-40ca-b458-49f973db8752",
+      "title": "Rundll32 Execution Without Parameters",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1021.002",
+        "T1569.002",
+        "T1570"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "a7c3d773-caef-227e-a7e7-c2f13c622329",
+      "title": "Bad Opsec Defaults Sacrificial Processes With Improper Arguments",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1218.011"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "df69cb1d-b891-4cd9-90c7-d617d90100ce",
+      "title": "Suspicious FromBase64String Usage On Gzip Archive - Ps Script",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1132.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "f26c6093-6f14-4b12-800f-0fcb46f5ffd0",
+      "title": "Malicious Base64 Encoded PowerShell Keywords in Command Lines",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "0eb46774-f1ab-4a74-8238-1155855f2263",
+      "title": "Disable Windows Defender Functionalities Via Registry Keys",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1685"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1,
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "3a6586ad-127a-4d3b-a677-1e6eacdf8fde",
+      "title": "Windows Shell/Scripting Processes Spawning Suspicious Programs",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001",
+        "T1059.005",
+        "T1218"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "cc9cbe82-7bc0-4ef5-bc23-bbfb83947be7",
+      "title": "File Decoded From Base64/Hex Via Certutil.EXE",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1027"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "c6438007-e081-42ce-9483-b067fbef33c3",
+      "title": "Powershell Timestomp",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1070.006"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "ca2092a1-c273-4878-9b4b-0d60115bf5ea",
+      "title": "Suspicious Encoded PowerShell Command Line",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "b9d9cc83-380b-4ba3-8d8f-60c0e7e2930c",
+      "title": "Suspicious PowerShell Encoded Command Patterns",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "9e07f6e7-83aa-45c6-998e-0af26efd0a85",
+      "title": "Powershell WMI Persistence",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1546.003"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "a0edd39f-a0c6-4c17-8141-261f958e8d8f",
+      "title": "PowerShell Remote Session Creation",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "2837e152-93c8-43d2-85ba-c3cd3c2ae614",
+      "title": "Powershell Local Email Collection",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Collection",
+      "techniques": [
+        "T1114.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "d4498716-1d52-438f-8084-4a603157d131",
+      "title": "Password Provided In Command Line Of Net.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Initial Access",
+      "techniques": [
+        "T1021.002",
+        "T1078"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "1c67a717-32ba-409b-a45d-0fb704a73a81",
+      "title": "System Network Connections Discovery Via Net.EXE",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1049"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "7e6237fe-3ddb-438f-9381-9bf9de5af8d0",
+      "title": "Windows Internet Hosted WebDav Share Mount Via Net.EXE",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Lateral Movement",
+      "techniques": [
+        "T1021.002"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "f117933c-980c-4f78-b384-e3d838111165",
+      "title": "Windows Share Mount Via Net.EXE",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Lateral Movement",
+      "techniques": [
+        "T1021.002"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "1723e720-616d-4ddc-ab02-f7e3685a4713",
+      "title": "Rundll32 Spawned Via Explorer.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 2
+      }
+    },
+    {
+      "rule_id": "58cb02d5-78ce-4692-b3e1-dce850aae41a",
+      "title": "Alternate PowerShell Hosts Pipe",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:pipe_created",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1,
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "35ba1d85-724d-42a3-889f-2e2362bcaf23",
+      "title": "AD Privileged Users or Groups Reconnaissance",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:svc:security",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1087.002"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 2
+      }
+    },
+    {
+      "rule_id": "f331aa1f-8c53-4fc3-b083-cc159bc971cb",
+      "title": "Malicious PowerShell Scripts - FileCreation",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 2
+      }
+    },
+    {
+      "rule_id": "ba3f5c1b-6272-4119-9dbd-0bc8d21c2702",
+      "title": "Potential WinAPI Calls Via CommandLine",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1106"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 2
+      }
+    },
+    {
+      "rule_id": "4fdc44df-bfe9-4fcc-b041-68f5a2d3031c",
+      "title": "Powershell LocalAccount Manipulation",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1098"
+      ],
+      "hits": 2,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 2
+      }
+    },
+    {
+      "rule_id": "bd8b828d-0dca-48e1-8a63-8a58ecf2644f",
+      "title": "Group Membership Reconnaissance Via Whoami.EXE",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1033"
+      ],
+      "hits": 2,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 2
+      }
+    },
+    {
+      "rule_id": "15619216-e993-4721-b590-4c520615a67d",
+      "title": "Potential Meterpreter/CobaltStrike Activity",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Privilege Escalation",
+      "techniques": [
+        "T1134.001",
+        "T1134.002"
+      ],
+      "hits": 2,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 2
+      }
+    },
+    {
+      "rule_id": "693a44e9-7f26-4cb6-b787-214867672d3a",
+      "title": "Sysmon File Executable Creation Detected",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:sysmon",
+      "tactic": "Defense Impairment",
+      "techniques": [],
+      "hits": 2,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 2
+      }
+    },
+    {
+      "rule_id": "025bd229-fd1f-4fdb-97ab-20006e1a5368",
+      "title": "Unusual File Download from Direct IP Address",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:create_stream_hash",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1564.004"
+      ],
+      "hits": 2,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 2
+      }
+    },
+    {
+      "rule_id": "fd877b94-9bb5-4191-bb25-d79cbd93c167",
+      "title": "Dumping of Sensitive Hives Via Reg.EXE",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.002",
+        "T1003.004",
+        "T1003.005"
+      ],
+      "hits": 2,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 2
+      }
+    },
+    {
+      "rule_id": "de25eeb8-3655-4643-ac3a-b662d3f26b6b",
+      "title": "Disable Or Stop Services",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Defense Impairment",
+      "techniques": [
+        "T1489",
+        "T1685"
+      ],
+      "hits": 2,
+      "datasets": {
+        "malware_awfulshred_sysmon": 2
+      }
+    },
+    {
+      "rule_id": "0f79c4d2-4e1f-4683-9c36-b5469a665e06",
+      "title": "Access of Sudoers File Content",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Reconnaissance",
+      "techniques": [
+        "T1592.004"
+      ],
+      "hits": 2,
+      "datasets": {
+        "T1003.008_etc_shadow_sysmon": 1,
+        "T1059.004_discovery_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "6104e693-a7d6-4891-86cb-49a258523559",
+      "title": "Bash Interactive Shell",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [],
+      "hits": 2,
+      "datasets": {
+        "T1190_outbound_java_sysmon": 2
+      }
+    },
+    {
+      "rule_id": "106d7cbd-80ff-4985-b682-a7043e5acb72",
+      "title": "Loading of Kernel Module via Insmod",
+      "product": "linux",
+      "level": "high",
+      "bucket": "linux:svc:auditd",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1547.006"
+      ],
+      "hits": 2,
+      "datasets": {
+        "T1547.006_insmod_auditd": 2
+      }
+    },
+    {
+      "rule_id": "92fa78e7-4d39-45f1-91a3-8b23f3f1088d",
+      "title": "Potential Startup Shortcut Persistence Via PowerShell.EXE",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1547.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "2aa0a6b4-a865-495b-ab51-c28249537b75",
+      "title": "Startup Folder File Write",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1547.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "7cce6fc8-a07f-4d84-a53e-96e1879843c9",
+      "title": "Potential Binary Impersonating Sysinternals Tools",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1036.005",
+        "T1202",
+        "T1218"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "aa7a3fce-bef5-4311-9cc1-5f04bb8c308c",
+      "title": "Certificate Exported Via PowerShell - ScriptBlock",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1552.004"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "fb656378-f909-47c1-8747-278bf09f4f4f",
+      "title": "Potential Credential Dumping Attempt Via PowerShell Remote Thread",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:create_remote_thread",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "4cbd4f12-2e22-43e3-882f-bff3247ffb78",
+      "title": "PowerShell Get Clipboard",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_module",
+      "tactic": "Collection",
+      "techniques": [
+        "T1115"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "aa35a627-33fb-4d04-a165-d33b4afca3e8",
+      "title": "Remote LSASS Process Access Through Windows Remote Management",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_access",
+      "tactic": "Execution",
+      "techniques": [
+        "T1003.001",
+        "T1021.006",
+        "T1059.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "d7bcd677-645d-4691-a8d4-7a5602b780d1",
+      "title": "Potential PowerShell Command Line Obfuscation",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1027",
+        "T1059.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "e32d4572-9826-4738-b651-95fa63747e8a",
+      "title": "Base64 Encoded PowerShell Command Detected",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1027",
+        "T1059.001",
+        "T1140"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "98767d61-b2e8-4d71-b661-e36783ee24c1",
+      "title": "Gzip Archive Decode Via PowerShell",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1132.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "d75d6b6b-adb9-48f7-824b-ac2e786efe1f",
+      "title": "Suspicious FromBase64String Usage On Gzip Archive - Process Creation",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Command and Control",
+      "techniques": [
+        "T1132.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day1_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "d93129cd-1ee0-479f-bc03-ca6f129882e3",
+      "title": "Powershell Detect Virtualization Environment",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1497.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "20f0ee37-5942-4e45-b7d5-c5b5db9df5cd",
+      "title": "CurrentVersion Autorun Keys Modification",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1547.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "02ee49e2-e294-4d0f-9278-f5b3212fc588",
+      "title": "New RUN Key Pointing to Suspicious Folder",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1547.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "d21374ff-f574-44a7-9998-4a8c8bf33d7d",
+      "title": "WmiPrvSE Spawned A Process",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1047"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "dcd74b95-3f36-4ed9-9598-0490951643aa",
+      "title": "PowerView PowerShell Cmdlets - ScriptBlock",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "96cd126d-f970-49c4-848a-da3a09f55c55",
+      "title": "Potential PowerShell Obfuscation Using Alias Cmdlets",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1027",
+        "T1059.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "63bf8794-9917-45bc-88dd-e1b5abc0ecfd",
+      "title": "Powershell Install a DLL in System Directory",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1556.002"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "8c521530-5169-495d-a199-0a3a881ad24e",
+      "title": "NTFS Alternate Data Stream",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.001",
+        "T1564.004"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "bbb9495b-58fc-4016-b9df-9a3a1b67ca82",
+      "title": "Password Policy Discovery With Get-AdDefaultDomainPasswordPolicy",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1201"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "e2e01011-5910-4267-9c3b-4149ed5479cf",
+      "title": "Potential WWlib.DLL Sideloading",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:image_load",
+      "tactic": "Execution",
+      "techniques": [
+        "T1574.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "05936ce2-ee05-4dae-9d03-9a391cf2d2c6",
+      "title": "WMI Persistence - Command Line Event Consumer",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:image_load",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1546.003"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "6ec86d9e-912e-4726-91a2-209359b999b9",
+      "title": "Amsi.DLL Loaded Via LOLBIN Process",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:image_load",
+      "tactic": "Defense Impairment",
+      "techniques": [],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "b8fd0e93-ff58-4cbd-8f48-1c114e342e62",
+      "title": "Windows Binaries Write Suspicious Extensions",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1036"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "c43c26be-2e87-46c7-8661-284588c5a53e",
+      "title": "A Member Was Added to a Security-Enabled Global Group",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:svc:security",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1098"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "66b6be3d-55d0-4f47-9855-d69df21740ea",
+      "title": "Local User Creation",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:svc:security",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1136.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt29_evals_day2_manual.zip": 1
+      }
+    },
+    {
+      "rule_id": "1277f594-a7d1-4f28-a2d3-73af5cbeab43",
+      "title": "Windows Shell/Scripting Application File Write to Suspicious Folder",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "b447f7de-1e53-4cbf-bfb4-f1f6d0b04e4e",
+      "title": "Suspicious Binaries and Scripts in Public Folder",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:file_event",
+      "tactic": "Execution",
+      "techniques": [
+        "T1204"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "7c9340a9-e2ee-4e43-94c5-c54ebbea1006",
+      "title": "File And SubFolder Enumeration Via Dir Command",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1217"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "92626ddd-662c-49e3-ac59-f6535f12d189",
+      "title": "Scheduled Task Creation Via Schtasks.EXE",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1053.005"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "f2c64357-b1d2-41b7-849f-34d2682c0fad",
+      "title": "Suspicious Command Patterns In Scheduled Task Creation",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1053.005"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "7a02e22e-b885-4404-b38b-1ddc7e65258a",
+      "title": "Suspicious Schtasks Schedule Type With High Privileges",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1053.005"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "1883444f-084b-419b-ac62-e0d0c5b3693f",
+      "title": "Suspicious Connection to Remote Account",
+      "product": "windows",
+      "level": "low",
+      "bucket": "windows:cat:ps_script",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1110.001"
+      ],
+      "hits": 1,
+      "datasets": {
+        "apt3_caldera_day1.tar.gz": 1
+      }
+    },
+    {
+      "rule_id": "39a94fd1-8c9a-4ff6-bf22-c058762f8014",
+      "title": "DPAPI Domain Master Key Backup Attempt",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:svc:security",
+      "tactic": "Credential Access",
+      "techniques": [
+        "T1003.004"
+      ],
+      "hits": 1,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "ecbc5e16-58e0-4521-9c60-eb9a7ea4ad34",
+      "title": "Meterpreter or Cobalt Strike Getsystem Service Installation - Security",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:svc:security",
+      "tactic": "Privilege Escalation",
+      "techniques": [
+        "T1134.001",
+        "T1134.002"
+      ],
+      "hits": 1,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "a07f0359-4c90-4dc4-a681-8ffea40b4f47",
+      "title": "Service Binary in Suspicious Folder",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:registry_set",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1112"
+      ],
+      "hits": 1,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "79ce34ca-af29-4d0e-b832-fc1b377020db",
+      "title": "Whoami.EXE Execution From Privileged Process",
+      "product": "windows",
+      "level": "high",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Privilege Escalation",
+      "techniques": [
+        "T1033"
+      ],
+      "hits": 1,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "575dce0c-8139-4e30-9295-1ee75969f7fe",
+      "title": "Potential Reconnaissance Activity Via GatherNetworkInfo.VBS",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.005",
+        "T1615"
+      ],
+      "hits": 1,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "e56d3073-83ff-4021-90fe-c658e0709e72",
+      "title": "Gpresult Display Group Policy Information",
+      "product": "windows",
+      "level": "medium",
+      "bucket": "windows:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1615"
+      ],
+      "hits": 1,
+      "datasets": {
+        "lsass_campaign_01_logonpasswords.zip": 1
+      }
+    },
+    {
+      "rule_id": "e7bd1cfa-b446-4c88-8afb-403bcd79e3fa",
+      "title": "System Network Discovery - Linux",
+      "product": "linux",
+      "level": "informational",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Discovery",
+      "techniques": [
+        "T1016"
+      ],
+      "hits": 1,
+      "datasets": {
+        "malware_awfulshred_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "30bcce26-51c5-49f2-99c8-7b59e3af36c7",
+      "title": "Execution Of Script Located In Potentially Suspicious Directory",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Execution",
+      "techniques": [],
+      "hits": 1,
+      "datasets": {
+        "T1027_obfuscated_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "312b42b1-bded-4441-8b58-163a3af58775",
+      "title": "Potentially Suspicious Execution From Tmp Folder",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Stealth",
+      "techniques": [
+        "T1036"
+      ],
+      "hits": 1,
+      "datasets": {
+        "T1053.002_at_exec_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "83dcd9f6-9ca8-4af7-a16e-a1c7a6b51871",
+      "title": "Linux Reverse Shell Indicator",
+      "product": "linux",
+      "level": "critical",
+      "bucket": "linux:cat:network_connection",
+      "tactic": "Execution",
+      "techniques": [
+        "T1059.004"
+      ],
+      "hits": 1,
+      "datasets": {
+        "T1190_outbound_java_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "ed447910-bc30-4575-a598-3a2e49516a7a",
+      "title": "Linux Setuid Capability Set on a Binary via Setcap Utility",
+      "product": "linux",
+      "level": "low",
+      "bucket": "linux:cat:process_creation",
+      "tactic": "Persistence",
+      "techniques": [
+        "T1548",
+        "T1554"
+      ],
+      "hits": 1,
+      "datasets": {
+        "T1548.001_chmod_suid_sysmon": 1
+      }
+    },
+    {
+      "rule_id": "a39d7fa7-3fbd-4dc2-97e1-d87f546b1bbc",
+      "title": "Program Executions in Suspicious Folders",
+      "product": "linux",
+      "level": "medium",
+      "bucket": "linux:svc:auditd",
+      "tactic": "Resource Development",
+      "techniques": [
+        "T1584",
+        "T1587"
+      ],
+      "hits": 1,
+      "datasets": {
+        "T1620_memfd_create_auditd": 1
+      }
+    }
+  ]
+}

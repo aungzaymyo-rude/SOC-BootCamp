@@ -1,3 +1,4 @@
+import gzip
 import json
 import tempfile
 import unittest
@@ -15,12 +16,18 @@ class SplunkLightTests(unittest.TestCase):
         self.db_path_patch = patch.object(
             splunk_app, "DB_PATH", Path(self.temp_dir.name) / "splunk_events.db"
         )
+        self.sigma_patch = patch.object(splunk_app, "ENABLE_SIGMA_PACK", False)
         self.db_path_patch.start()
+        self.sigma_patch.start()
+        splunk_app._SIGMA_LOADED = False
+        splunk_app._SIGMA_ENGINE = None
+        splunk_app._SIGMA_BY_NAME = {}
         self.client_context = TestClient(splunk_app.app)
         self.client = self.client_context.__enter__()
 
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
+        self.sigma_patch.stop()
         self.db_path_patch.stop()
         self.temp_dir.cleanup()
 
@@ -283,6 +290,102 @@ class SplunkLightTests(unittest.TestCase):
         self.assertTrue(tune["changed"])
         after = self.client.post("/api/events/upload", json=[lsass_ev]).json()
         self.assertEqual(after["alerts_created"], 0)
+
+
+class SigmaPackIntegrationTests(unittest.TestCase):
+    def test_sigma_pack_linux_gz_upload_detail_and_toggle(self):
+        mini_rule = {
+            "rule_id": "test-ld-preload-001",
+            "title": "Test LD Preload Sigma",
+            "level": "high",
+            "product": "linux",
+            "service": "auditd",
+            "tactic": "Persistence",
+            "techniques": ["T1574.006"],
+            "description": "Detects ld.so.preload access",
+            "raw_yaml": (
+                "title: Test LD Preload Sigma\n"
+                "id: test-ld-preload-001\n"
+                "level: high\n"
+                "logsource:\n  product: linux\n  service: auditd\n"
+                "detection:\n  sel:\n    type: PATH\n    name|endswith: /ld.so.preload\n"
+                "  condition: sel\n"
+                "tags:\n  - attack.t1574.006\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            pack = Path(td) / "mini.jsonl"
+            pack.write_text(json.dumps(mini_rule) + "\n", encoding="utf-8")
+            with patch.object(splunk_app, "DB_PATH", Path(td) / "ev.db"), \
+                 patch.object(splunk_app, "SIGMA_PACK_PATH", pack), \
+                 patch.object(splunk_app, "ENABLE_SIGMA_PACK", True):
+                splunk_app._SIGMA_LOADED = False
+                with TestClient(splunk_app.app) as client:
+                    rules_resp = client.get("/api/rules").json()
+                    self.assertEqual(rules_resp["core_count"], 10)
+                    self.assertEqual(rules_resp["sigma_count"], 1)
+
+                    detail = client.get("/api/rules/Test LD Preload Sigma").json()
+                    self.assertIn("ld.so.preload", detail["sigma_yaml"])
+
+                    audit_blob = (
+                        "type=CWD msg=audit(11/24/2025 14:24:59.623:10) : cwd=/etc\n"
+                        "type=PATH msg=audit(11/24/2025 14:24:59.623:10) : item=1 name=ld.so.preload\n"
+                    ).encode("utf-8")
+                    res = client.post("/api/events/upload", content=gzip.compress(audit_blob))
+                    self.assertEqual(res.status_code, 200)
+                    body = res.json()
+                    self.assertEqual(body["events_ingested"], 2)
+                    self.assertEqual(body["alerts_created"], 1)
+                    self.assertEqual(body["alerts"][0]["rule_name"], "Test LD Preload Sigma")
+
+                    norm = splunk_app._normalize_alert(
+                        "a1", "Test LD Preload Sigma", {"_os": "linux", "_service": "auditd", "name": "/etc/ld.so.preload"}, "2026-01-01T00:00:00Z"
+                    )
+                    self.assertEqual(norm["datasource"], "auditd")
+
+                    tog = client.post("/api/rules/Test LD Preload Sigma/toggle").json()
+                    self.assertFalse(tog["enabled"])
+                    res2 = client.post("/api/events/upload", content=audit_blob).json()
+                    self.assertEqual(res2["alerts_created"], 0)
+
+    def test_n3_dry_run_blocks_tp_blinding_unless_forced(self):
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(splunk_app, "DB_PATH", Path(td) / "ev.db"), \
+                 patch.object(splunk_app, "ENABLE_SIGMA_PACK", False):
+                splunk_app._SIGMA_LOADED = False
+                with TestClient(splunk_app.app) as client:
+                    ev = {
+                        "EventID": 1, "Hostname": "WKST-1",
+                        "Image": r"C:\Windows\System32\powershell.exe",
+                        "ParentImage": r"C:\Program Files\Microsoft Office\outlook.exe",
+                        "CommandLine": "powershell.exe -enc SQBFAFgAIAAoACcAaABpACcAKQA=",
+                    }
+                    up = client.post("/api/events/upload", json=[ev]).json()
+                    alert_id = [a["alert_id"] for a in up["alerts"] if a["rule_name"] == splunk_app.PROCESS_RULE][0]
+                    # Mark as ESCALATED (confirmed TP)
+                    cl = client.post(f"/api/alerts/{alert_id}/close", json={"decision": "approved_all", "status": "ESCALATED"})
+                    self.assertEqual(cl.status_code, 200)
+
+                    dr = client.post(
+                        f"/api/rules/{splunk_app.PROCESS_RULE}/dry-run",
+                        json={"proposed_condition": 'NOT process_name="powershell.exe"'},
+                    ).json()
+                    self.assertFalse(dr["safe"])
+                    self.assertEqual(dr["tp_blinded"], 1)
+
+                    blocked = client.post(
+                        f"/api/rules/{splunk_app.PROCESS_RULE}/tune",
+                        json={"decision": "approved_all", "proposed_condition": 'NOT process_name="powershell.exe"'},
+                    )
+                    self.assertEqual(blocked.status_code, 409)
+
+                    forced = client.post(
+                        f"/api/rules/{splunk_app.PROCESS_RULE}/tune",
+                        json={"decision": "approved_all", "proposed_condition": 'NOT process_name="powershell.exe"', "force_override": True},
+                    )
+                    self.assertEqual(forced.status_code, 200)
+                    self.assertTrue(forced.json()["changed"])
 
 
 if __name__ == "__main__":

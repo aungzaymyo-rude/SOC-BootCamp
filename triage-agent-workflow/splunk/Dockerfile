@@ -7,7 +7,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py forward_alert.py ./
+COPY app.py forward_alert.py log_normalizer.py sigma_engine.py ./
+COPY rules/ ./rules/
 RUN useradd --system --uid 10002 --create-home splunklight \
  && mkdir -p /app/data \
  && chown -R splunklight:splunklight /app
