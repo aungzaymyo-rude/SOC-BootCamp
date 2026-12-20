@@ -424,6 +424,100 @@ def normalize_json_event(event: dict[str, Any], *, member_name: str = "") -> dic
         out["_source"] = "nxlog"
         return out
 
+    # 3b. Cloud (AWS CloudTrail / Azure / Entra ID / Okta) & Web/Proxy/Agentic telemetry
+    if any(k in event for k in ("eventSource", "eventName", "awsRegion")) or str(event.get("_product") or "").lower() == "aws":
+        out = dict(event)
+        out["_os"] = "cloud"
+        out["_product"] = "aws"
+        out.setdefault("_service", "cloudtrail")
+        out.setdefault("_source", "aws_cloudtrail")
+        if out.get("sourceIPAddress") and not out.get("SourceIp"):
+            out["SourceIp"] = str(out["sourceIPAddress"])
+        uid = out.get("userIdentity")
+        if isinstance(uid, dict):
+            u = uid.get("userName") or uid.get("principalId") or uid.get("arn") or ""
+            if u and not out.get("User"):
+                out["User"] = str(u)
+            if uid.get("type") and not out.get("userIdentity.type"):
+                out["userIdentity.type"] = str(uid["type"])
+        return out
+
+    if any(k in event for k in ("resourceId", "operationName", "tenantId", "callerIpAddress")) or str(event.get("_product") or "").lower() == "azure":
+        out = dict(event)
+        props = out.get("properties")
+        if isinstance(props, dict):
+            for pk, pv in props.items():
+                if not isinstance(pv, (dict, list)):
+                    out.setdefault(pk, pv)
+        cat_l = str(out.get("category") or "").lower()
+        out["_os"] = "cloud"
+        out["_product"] = "azure"
+        if not out.get("_service"):
+            if "signin" in cat_l:
+                out["_service"] = "signinlogs"
+            elif "audit" in cat_l:
+                out["_service"] = "auditlogs"
+            elif "keyvault" in str(out.get("resourceId") or "").lower():
+                out["_service"] = "keyvault"
+            elif "storage" in str(out.get("resourceId") or "").lower():
+                out["_service"] = "storage"
+            else:
+                out["_service"] = "activitylogs"
+        if "http" in cat_l or "cs-uri-stem" in out or "CsUriStem" in out:
+            out.setdefault("_category", "webserver")
+            if out.get("CsUriStem") and not out.get("cs-uri-stem"):
+                out["cs-uri-stem"] = str(out["CsUriStem"])
+            if out.get("UserAgent") and not out.get("c-useragent"):
+                out["c-useragent"] = str(out["UserAgent"])
+            if out.get("CIp") and not out.get("SourceIp"):
+                out["SourceIp"] = str(out["CIp"])
+        out.setdefault("_source", f"azure_{out['_service']}")
+        return out
+
+    if str(event.get("_product") or "").lower() == "okta" or ("actor" in event and "outcome" in event and "eventType" in event):
+        out = dict(event)
+        out["_os"] = "cloud"
+        out["_product"] = "okta"
+        out.setdefault("_service", "okta")
+        out.setdefault("_source", "okta")
+        return out
+
+    if any(k in event for k in ("cs-uri-stem", "cs-method", "c-useragent", "c-uri", "cs-host", "sc-status")):
+        out = dict(event)
+        is_proxy = ("c-uri" in out or str(out.get("_category") or "").lower() == "proxy") and "cs-uri-stem" not in out
+        out["_os"] = "network"
+        out.setdefault("_product", "proxy" if is_proxy else "web")
+        out.setdefault("_category", "proxy" if is_proxy else "webserver")
+        out.setdefault("_source", "proxy" if is_proxy else "webserver")
+        if out.get("c-useragent") and not out.get("userAgent"):
+            out["userAgent"] = str(out["c-useragent"])
+        return out
+
+    # 3c. Flat Sigma-style process/file/dns/registry fixtures (no Channel/EventID)
+    if any(k in event for k in ("CommandLine", "Image", "TargetFilename", "QueryName", "TargetObject")):
+        out = dict(event)
+        if "QueryName" in out:
+            out.setdefault("_category", "dns_query")
+            out.setdefault("EventID", "22")
+        elif "TargetFilename" in out:
+            out.setdefault("_category", "file_event")
+            out.setdefault("EventID", "11")
+        elif "TargetObject" in out:
+            out.setdefault("_category", "registry_set")
+            out.setdefault("EventID", "13")
+        else:
+            out.setdefault("_category", "process_creation")
+            out.setdefault("EventID", "1")
+        img = str(out.get("Image") or out.get("TargetFilename") or "")
+        if img.startswith("/"):
+            out.setdefault("_os", "linux")
+            out.setdefault("_product", "linux")
+        else:
+            out.setdefault("_os", "windows")
+            out.setdefault("_product", "windows")
+        out.setdefault("_source", "sigma_fixture")
+        return out
+
     # 4. Generic / unknown
     out = dict(event)
     out.setdefault("_os", "unknown")
@@ -483,15 +577,39 @@ def dispatch_buckets(event: dict[str, Any]) -> tuple[list[tuple[str, str]], str]
         svc = str(event.get("_service") or "").lower()
         if svc == "auditd":
             rec_type = str(event.get("type") or "").strip().lower()
-            return [("linux", "svc:auditd")], rec_type
+            return [("linux", "svc:auditd"), ("any", "svc:auditd")], rec_type
         cats = SYSMON_EID_TO_CATEGORIES.get(eid)
-        buckets: list[tuple[str, str]] = [("linux", f"cat:{c}") for c in cats] if cats else []
+        buckets: list[tuple[str, str]] = []
+        if cats:
+            for c in cats:
+                buckets.append(("linux", f"cat:{c}"))
+                buckets.append(("any", f"cat:{c}"))
+        cat_hint = str(event.get("_category") or "").lower()
+        if cat_hint and ("any", f"cat:{cat_hint}") not in buckets:
+            buckets.append(("linux", f"cat:{cat_hint}"))
+            buckets.append(("any", f"cat:{cat_hint}"))
         if svc:
             buckets.append(("linux", f"svc:{svc}"))
         return buckets, subkey
 
     if product == "email":
         return [("email", "cat:inbound"), ("email", "svc:inbound")], ""
+
+    if product in ("aws", "azure", "okta", "web", "proxy"):
+        buckets = []
+        svc = str(event.get("_service") or "").lower()
+        cat_hint = str(event.get("_category") or "").lower()
+        if svc:
+            buckets.append((product, f"svc:{svc}"))
+            buckets.append(("any", f"svc:{svc}"))
+        if cat_hint:
+            buckets.append((product, f"cat:{cat_hint}"))
+            buckets.append(("any", f"cat:{cat_hint}"))
+        if product in ("web", "proxy"):
+            for c in ("webserver", "proxy"):
+                if ("any", f"cat:{c}") not in buckets:
+                    buckets.append(("any", f"cat:{c}"))
+        return buckets, ""
 
     if product == "zeek":
         svc = str(event.get("_service") or "").lower()
@@ -507,11 +625,13 @@ def dispatch_buckets(event: dict[str, Any]) -> tuple[list[tuple[str, str]], str]
             if cats:
                 for c in cats:
                     buckets.append(("windows", f"cat:{c}"))
+                    buckets.append(("any", f"cat:{c}"))
             buckets.append(("windows", "svc:sysmon"))
         elif channel == "security":
             buckets.append(("windows", "svc:security"))
             if eid == "4688":
                 buckets.append(("windows", "cat:process_creation"))
+                buckets.append(("any", "cat:process_creation"))
         elif channel == "system":
             buckets.append(("windows", "svc:system"))
         elif channel == "application":
@@ -555,9 +675,15 @@ def dispatch_buckets(event: dict[str, Any]) -> tuple[list[tuple[str, str]], str]
             # Fallback when only EventID is present
             if eid == "4688":
                 buckets.append(("windows", "cat:process_creation"))
+                buckets.append(("any", "cat:process_creation"))
             elif eid in SYSMON_EID_TO_CATEGORIES:
                 for c in SYSMON_EID_TO_CATEGORIES[eid]:
                     buckets.append(("windows", f"cat:{c}"))
+                    buckets.append(("any", f"cat:{c}"))
+        cat_hint = str(event.get("_category") or "").lower()
+        if cat_hint and ("any", f"cat:{cat_hint}") not in buckets:
+            buckets.append(("windows", f"cat:{cat_hint}"))
+            buckets.append(("any", f"cat:{cat_hint}"))
         return buckets, subkey
 
     return [], subkey

@@ -549,8 +549,11 @@ class SigmaEngine:
         category = str(ls.get("category") or "").strip().lower()
         service = str(ls.get("service") or "").strip().lower()
         if not product:
-            self.skipped_reasons["missing_product"] += 1
-            return None
+            if category or service:
+                product = "any"
+            else:
+                self.skipped_reasons["missing_product"] += 1
+                return None
         if allowed_products and product not in allowed_products:
             self.skipped_reasons["filtered_product"] += 1
             return None

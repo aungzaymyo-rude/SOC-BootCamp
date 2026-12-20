@@ -126,6 +126,12 @@ PLAYBOOK_TOOL_POLICY: dict[str, set[str]] = {
         "siem.get_network_connections", "siem.get_host_timeline",
         "vt.lookup_ioc", "ioc.lookup", "ioc.store",
     } | _TWIN_COMMON_READ,
+    "PB-012": {
+        "siem.search_events", "siem.dry_run_tune", "siem.analyze_agentic_tempo",
+        "cmd.analyze_commandline", "siem.get_process_tree", "siem.get_logons",
+        "siem.get_network_connections", "siem.get_host_timeline",
+        "vt.lookup_ioc", "ioc.lookup", "ioc.store",
+    } | _TWIN_COMMON_READ | {"edr.get_process_details", "edr.get_open_sockets"},
 }
 
 READ_ONLY_TOOL_CATALOG: list[dict[str, Any]] = [
@@ -364,6 +370,20 @@ READ_ONLY_TOOL_CATALOG: list[dict[str, Any]] = [
         "parameters": {
             "rule_name": "string (required)",
             "proposed_condition": "string (required)",
+        },
+    },
+    {
+        "name": "siem.analyze_agentic_tempo",
+        "category": "SIEM",
+        "backend": "siem",
+        "lane": "read",
+        "description": "Analyze SIEM event bursts around reference_time for machine-speed autonomous agentic attack behavior (ARTEX, Cairn, PentAGI, HexStrike, MCP): sub-2s inter-event gaps, events/min, distinct paths/actions, and offensive agentic framework markers.",
+        "parameters": {
+            "host": "string (optional)",
+            "src_ip": "string (optional)",
+            "user": "string (optional)",
+            "since_hours": "int (default 1, max 24)",
+            "reference_time": "ISO-8601 (optional)",
         },
     },
     {
@@ -1032,6 +1052,86 @@ async def _tool_edr_process_details(args: dict[str, Any]) -> dict[str, Any]:
     return {"status": "ok", "source": "digital_twin_siem", "count": len(items), "processes": items[:10]}
 
 
+_AGENTIC_MARKERS = (
+    "artex-readonly/", "artex-pentest/", "artex-audit/", "artex-probe-", "artexprobe",
+    "artx5v", "zz_intent", "zzz-nonexistent", "zzz_nonexistent", "notexist-xyz",
+    "serdia", "bloodalchemy", "cairn", "pentagi", "hexstrike", "cyberstrike",
+    "pentestgpt", "agent-zero", "mcp-kali", "claude-code", "dangerously-skip-permissions",
+)
+
+
+async def _tool_agentic_tempo(args: dict[str, Any]) -> dict[str, Any]:
+    host = str(args.get("host") or "").strip()[:255]
+    src_ip = str(args.get("src_ip") or "").strip()[:120]
+    user = str(args.get("user") or "").strip()[:120]
+    since_hours = max(1, min(24, int(args.get("since_hours") or 1)))
+    if not (host or src_ip or user):
+        return {"status": "skipped_missing_entity", "tempo_score": 0, "classification": "UNKNOWN", "event_count": 0}
+    params: dict[str, str] = {"since_hours": str(since_hours), "limit": "100"}
+    if host:
+        params["host"] = host
+    kw = src_ip or user
+    if kw:
+        params["keyword"] = kw
+    if args.get("reference_time"):
+        params["reference_time"] = str(args["reference_time"])[:100]
+    data = await _splunk_get("/api/events/search", params)
+    events = data.get("events", [])
+    timestamps: list[float] = []
+    actions: set[str] = set()
+    markers: set[str] = set()
+    for row in events:
+        t_raw = str(row.get("time") or "").strip().replace("Z", "+00:00")
+        try:
+            timestamps.append(datetime.fromisoformat(t_raw).timestamp())
+        except Exception:
+            pass
+        ev = row.get("event") if isinstance(row.get("event"), dict) else row
+        for k in ("cs-uri-stem", "eventName", "operationName", "CommandLine", "QueryName", "TargetFilename"):
+            v = ev.get(k)
+            if v:
+                actions.add(f"{k}:{str(v)[:80]}")
+        blob = json.dumps(ev, ensure_ascii=False).lower()
+        for mk in _AGENTIC_MARKERS:
+            if mk in blob:
+                markers.add(mk)
+    timestamps.sort()
+    gaps = [round(timestamps[i + 1] - timestamps[i], 3) for i in range(len(timestamps) - 1) if timestamps[i + 1] >= timestamps[i]]
+    sub2 = sum(1 for g in gaps if g <= 2.5)
+    median_gap = sorted(gaps)[len(gaps) // 2] if gaps else None
+    span_min = max(0.1, (timestamps[-1] - timestamps[0]) / 60.0) if len(timestamps) >= 2 else 1.0
+    epm = round(len(events) / span_min, 2) if events else 0.0
+
+    score = 0
+    if markers:
+        score += min(45, 25 + 10 * (len(markers) - 1))
+    if sub2 >= 3:
+        score += 30
+    elif sub2 >= 1:
+        score += 15
+    if len(actions) >= 5:
+        score += 20
+    elif len(actions) >= 3:
+        score += 10
+    if epm >= 10.0 and len(events) >= 5:
+        score += 15
+    score = min(100, score)
+    cls = "MACHINE_SPEED_AGENTIC" if score >= 60 else ("AUTOMATED_SUSPICIOUS" if score >= 30 else "HUMAN_OR_LOW_TEMPO")
+    return {
+        "status": "ok",
+        "host": host,
+        "src_ip": src_ip,
+        "event_count": len(events),
+        "events_per_minute": epm,
+        "median_gap_seconds": median_gap,
+        "sub_2s_burst_count": sub2,
+        "distinct_actions": len(actions),
+        "framework_markers": sorted(markers),
+        "tempo_score": score,
+        "classification": cls,
+    }
+
+
 async def _tool_idp_user_context(args: dict[str, Any]) -> dict[str, Any]:
     username = str(args.get("username") or args.get("user") or "").strip()
     if not username:
@@ -1478,6 +1578,8 @@ async def invoke_tool(tool_name: str, req: InvokeToolRequest):
             )}
         elif tool_name == "siem.dry_run_tune":
             result = await _tool_dry_run_tune(req.arguments)
+        elif tool_name == "siem.analyze_agentic_tempo":
+            result = await _tool_agentic_tempo(req.arguments)
         elif tool_name == "cmd.analyze_commandline":
             result = analyze_commandline(
                 command_line=str(req.arguments.get("command_line") or ""),
@@ -2001,6 +2103,7 @@ pre{margin:6px 0;padding:10px;background:#0e0e0e;border:1px solid var(--line);bo
                 <option value="siem.get_persistence_artifacts">siem.get_persistence_artifacts</option>
                 <option value="siem.get_auditd_bundle">siem.get_auditd_bundle</option>
                 <option value="siem.dry_run_tune">siem.dry_run_tune</option>
+                <option value="siem.analyze_agentic_tempo">siem.analyze_agentic_tempo</option>
               </select>
             </label>
             <button class="btn btn-primary" onclick="runSiemTool()">Run query</button>
