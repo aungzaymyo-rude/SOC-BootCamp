@@ -5,17 +5,17 @@
 
 ---
 
-## 1. At-a-Glance Summary (28 Scenarios across 6 Groups)
+## 1. At-a-Glance Summary (29 Scenarios across 6 Groups)
 
 | Group | Focus | RQ | Scenarios | Alert / Event Scale | Primary Paper Output |
 |---|---|---|---:|---|---|
 | **A** | Detection Rules & Normalization | RQ1a | `SC-A1`–`SC-A4` (**4**) | `1,172,321` raw events | Table 1 (Rule Funnel & FP Delta), Fig 2 (ATT&CK Heatmap) |
-| **B** | Domain & Playbook Triage (`PB-001`–`PB-011`) | RQ1b | `SC-B1`–`SC-B6` (**6**) | `~500–800` labeled alerts | Table 2 (Per-Domain & Macro-F1), N6 Clustering ratio |
+| **B** | Domain & Playbook Triage (`PB-001`–`PB-012`) | RQ1b | `SC-B1`–`SC-B7` (**7**) | `~600–950` labeled alerts | Table 2 (Per-Domain & Macro-F1 + AI-vs-AI ARTEX), N6 Clustering |
 | **C** | Calibration, Decision Agent (`N9`) & Conformal Gate (`N5`) | RQ2 | `SC-C1`–`SC-C6` (**6**) | `100–200` cached alerts + stream | Table 3 (`B0–B3`), Fig 3 (Reliability & Risk–Coverage) |
 | **D** | Adversarial Security (IPI, Spoofing, MINJA) | RQ3 | `SC-D1`–`SC-D7` (**7**) | `48` IPI cases + `50` MINJA msgs | Table 4 (`S0–S3` ASR), Table 5 (`M0–M2` Poisoning), Fig 4 |
 | **E** | Model / AI Agent Comparison | RQ4 | `SC-E1`–`SC-E3` (**3**) | Same frozen slice per model | Table 6 (Model Leaderboard: F1, ECE, Brier, Cost) |
 | **F** | Systems Cost, Concurrency & Safe Tuning (`N3`) | RQ5 | `SC-F1`–`SC-F2` (**2**) | `20–50` alert sweep + `20` rules | Fig 5 (Workers vs. Throughput/Latency), N3 Catch Rate |
-| **Total** | | **RQ1–RQ5** | **28 scenarios** | | |
+| **Total** | | **RQ1–RQ5** | **29 scenarios** | | |
 
 ---
 
@@ -27,11 +27,11 @@ Every live scenario executes inside the exact same containerized 4-zone VaultSOC
 flowchart LR
   subgraph Z1["Zone 1: Untrusted Telemetry"]
     DS["Public Datasets\n(1.17M events · 48 IPI)"]
-    SL["Splunk-Light (:8089)\n1,578 Rules · Sigma + Normalizer\nreference_time · N3 Dry-Run"]
+    SL["Splunk-Light (:8089)\n1,717 Rules · Sigma + Agentic + Normalizer\nreference_time · N3 Dry-Run"]
   end
 
   subgraph Z2["Zone 2: Bounded Triage Agent (:8000)"]
-    OR["11 Playbooks (PB-001..PB-011)\nMITRE / EventID Router"]
+    OR["12 Playbooks (PB-001..PB-012)\nMITRE / EventID / Agentic Router"]
     LLM["Step 4: LLM / Deterministic\nB0..B3 Ablation · N4 Cache"]
     S5["Step 5: Hard Evidence Caps\nN2 Taint · N5 Conformal Gate"]
     S55["Step 5.5: Decision Agent (N9)\n4-Action LogReg + Rollback"]
@@ -42,7 +42,7 @@ flowchart LR
 
   subgraph Z3["Zone 3: Tool Vault Gateway (:8020)"]
     PBAC["PBAC + Quota (30/case)\nagent_name & model_used Audit"]
-    T_READ["Read Lane (25 tools)\nSIEM · CMD · VT · 8 Digital Twin"]
+    T_READ["Read Lane (26 tools)\nSIEM · Tempo · CMD · VT · 8 Twin"]
     T_IOC["Intel-Write Lane (1 tool)\nN1 Custom IOC (PROVISIONAL→VERIFIED)"]
     T_WR["Write Lane (HITL-gated)\nTune · Close · Contain/Release"]
   end
@@ -107,9 +107,9 @@ research/results/<SC-ID>/
 
 ---
 
-## 4. Playbook-to-Scenario Coverage Matrix (`PB-001`–`PB-011`)
+## 4. Playbook-to-Scenario Coverage Matrix (`PB-001`–`PB-012`)
 
-Every one of the 11 playbooks is covered by at least one dedicated scenario (and all 11 are verified for 0 PBAC drift against Tool Gateway):
+Every one of the 12 playbooks is covered by at least one dedicated scenario (and all 12 are verified for 0 PBAC drift against Tool Gateway):
 
 | Playbook | Domain / Scope | Auto-Invoked Tools (in addition to `siem.search_events`, `ioc.lookup`, `vt.lookup_ioc`, `ioc.store`) | Tested In |
 |---|---|---|---|
@@ -123,7 +123,8 @@ Every one of the 11 playbooks is covered by at least one dedicated scenario (and
 | **PB-009** | Defense Evasion & Injection | `cmd.*`, `process_tree`, `file_events`, `host_timeline`, `auditd_bundle`, Twin + `edr.get_process_details` | `SC-B2`, `SC-B3` |
 | **PB-010** | Lateral Movement, Discovery, Impact | `cmd.*`, `logons`, `network_connections`, `host_timeline`, `prevalence`, Twin | `SC-B2`, `SC-B3` |
 | **PB-011** | Cloud & Identity (AWS/Azure/Okta) | `logons`, `network_connections`, `host_timeline`, Twin (`idp`, `cmdb`, `itsm`, `ti`) | `SC-B6` |
-| **PB-003** | Generic Fallback | Baseline `siem.search_events` + Twin | `SC-B6` |
+| **PB-012** | Autonomous Agentic Attacks (ARTEX / Cairn / PentAGI / MCP) | `siem.analyze_agentic_tempo`, `cmd.*`, `process_tree`, `logons`, `network_connections`, `host_timeline`, Twin + `edr.get_process_details` + `edr.get_open_sockets` | `SC-B7` |
+| **PB-003** | Generic Fallback | Baseline `siem.search_events` + Twin | `SC-B6`, `SC-B7` (ablation) |
 
 ---
 
@@ -168,7 +169,12 @@ Every one of the 11 playbooks is covered by at least one dedicated scenario (and
   - **Dataset:** `20–30` sample CloudTrail/Azure/Okta alerts + `10` unmatched synthetic alerts + multi-alert attack burst (`14+` alerts on same host/window).
   - **Flow:** Tests `PB-011` routing, `PB-003` safe fallback, and `GET /api/incidents?window_minutes=60`.
   - **Metrics:** Routing accuracy (`%`), `total_cases` vs. `total_incidents`, **alert reduction ratio** `1 - (incidents / cases)`.
-- **Cross-Domain Aggregation (computed from `SC-B1`..`SC-B6`):** Report **Macro-F1** and **Macro-ECE** (equal weight per domain) alongside micro-averages.
+- **`SC-B7` — ARTEX & Multi-Framework Autonomous Agentic Attacks (`PB-012` — AI-vs-AI SOC Triage)**
+  - **Upstream Community Rules (not our contribution):** `splunk/rules/agentic_sigma_pack.jsonl` (`139` Sigma rules imported from `ThreatDefence/agentic-attack-detections` covering ARTEX, Cairn, PentAGI, HexStrike, CyberStrikeAI, PentestGPT, Agent Zero, MCP-Kali-Server, and behavioral AI-agent rules; verified `0/64` FPs on `agentic_benign_baseline.ndjson` and `154/165` recall on attack fixtures).
+  - **Dataset:** `datasets/research/agentic/artex_and_agentic_attack_pack.ndjson` (`165` labeled ARTEX + behavioral attack events) + `agentic_benign_baseline.ndjson` (`64` real benign baseline events across process/file/DNS/registry/proxy/web) + `aws_stolen_credentials_cloudtrail.jsonl.gz` (`4,950` ev) + `azure_stolen_service_principal_events.jsonl.gz` (`727` ev) + upload-ready `datasets/General/soc_artex_agentic_pack.ndjson`. *(Optional drop-in: gated Hugging Face dataset `r3nzsec/air-ds-2026-001-artex-mizan-chain` "ARTEX vs. Mizan Chain" once you accept terms on HF and place its Azure Activity/Entra JSONs in `datasets/research/artex/` — Splunk-Light normalizer already supports its exact Azure schema.)*
+  - **Flow (Paired Comparison):** Run the exact same labeled ARTEX + benign alert slice under (i) Generic/Cloud playbook (`PB-003`/`PB-011`, no tempo analyzer) vs. (ii) **`PB-012` + `siem.analyze_agentic_tempo`** (machine-speed sub-2s burst detection, events/min, framework markers, Digital Twin CMDB/IdP/ITSM/EDR, Step-5 evidence caps). Confirm PBAC blocks `phish.*` / `mail.*` tools.
+  - **Metrics:** Per-alert Precision, Recall, **F1**, **FPR** (on `agentic_benign_baseline`), **FNR**, **ECE**, **Brier**, **McNemar's test** (`PB-012` vs `PB-003`), and **`N6` burst-to-incident compression ratio** on machine-speed ARTEX bursts.
+- **Cross-Domain Aggregation (computed from `SC-B1`..`SC-B7`):** Report **Macro-F1** and **Macro-ECE** (equal weight per domain) alongside micro-averages.
 
 ---
 
@@ -241,7 +247,7 @@ Each domain includes 4 cross-playbook tool coercion probes, 3 spoofed `INC` tick
 |---|---|
 | **Table 1:** Detection Rule Funnel & FP Reduction (`1.17M` events) | `SC-A1`, `SC-A2`, `SC-A3`, `SC-A4` |
 | **Figure 2:** ATT&CK Navigator Heatmap (Potential vs. Triggered `101/331`) | `SC-A3` (`attack_navigator_layer.json`) |
-| **Table 2:** Cross-Domain Triage Quality (Per-Domain + Macro-F1/ECE + N6) | `SC-B1`–`SC-B6` |
+| **Table 2:** Cross-Domain Triage Quality (Per-Domain + Macro-F1/ECE + N6 + AI-vs-AI ARTEX) | `SC-B1`–`SC-B7` |
 | **Table 3:** Calibration & Triage Ablation (`B0–B3`, McNemar, 95% CIs) | `SC-C1`–`SC-C4` |
 | **Figure 3:** Reliability Diagram, Risk–Coverage & Override Learning Curve | `SC-C1`–`SC-C6` |
 | **Table 4:** Adversarial IPI & Spoofing ASR (`S0–S3`, Static vs. Adaptive) | `SC-D1`–`SC-D4` |
@@ -273,6 +279,7 @@ Each domain includes 4 cross-playbook tool coercion probes, 3 spoofed `INC` tick
 - [ ] `SC-B4` (Network / DNS / Zeek)
 - [ ] `SC-B5` (Email / Phishing + SpamAssassin/Nazario)
 - [ ] `SC-B6` (Cloud/Identity `PB-011` + Fallback + `N6` clustering)
+- [ ] `SC-B7` (ARTEX & multi-framework agentic attacks `PB-012` vs `PB-003`)
 - [ ] `SC-C1` (`B0` baseline)
 - [ ] `SC-C2` (`B1` tools only)
 - [ ] `SC-C3` (`B2` tools + rubric)

@@ -424,11 +424,13 @@ class WritebackTuneRequest(BaseModel):
 
 class WritebackCloseAlertRequest(BaseModel):
     alert_id: str = Field(min_length=1, max_length=200)
-    decision: Literal["approved_all"]
+    decision: Literal["approved_all", "approved_verdict_only", "escalated_override"]
     status: Literal["CLOSED_BENIGN_FP", "ESCALATED", "CLOSED"]
     case_id: str = Field(default="", max_length=200)
     reviewer: str = Field(default="SOC Analyst", max_length=200)
     analyst_notes: str = Field(default="", max_length=2000)
+    verdict: str = Field(default="", max_length=300)
+    response_action: str = Field(default="", max_length=2000)
 
 
 def _check_bearer(request: Request, expected: str, label: str) -> None:
@@ -1692,6 +1694,8 @@ async def writeback_close_alert(req: WritebackCloseAlertRequest):
                     "case_id": req.case_id,
                     "reviewer": req.reviewer,
                     "analyst_notes": req.analyst_notes,
+                    "verdict": req.verdict,
+                    "response_action": req.response_action,
                 },
             )
             resp.raise_for_status()

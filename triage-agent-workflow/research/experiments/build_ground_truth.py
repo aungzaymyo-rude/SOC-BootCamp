@@ -54,7 +54,7 @@ def _iter_records(path: Path):
 
 def _norm_label(raw: Any) -> str:
     s = str(raw or "").strip().lower()
-    if s in {"1", "tp", "tp_malicious", "malicious", "phishing", "attack", "true positive", "suspicious"}:
+    if s in {"1", "tp", "tp_malicious", "malicious", "phishing", "attack", "agentic_attack", "artex", "true positive", "suspicious"}:
         return "TP_MALICIOUS"
     if s in {"0", "fp", "fp_benign", "benign", "ham", "normal", "clean", "false positive"}:
         return "FP_BENIGN"
@@ -64,7 +64,7 @@ def _norm_label(raw: Any) -> str:
 
 
 def collect_candidates(extra_email: Path | None, extra_linux_benign: Path | None) -> Dict[str, List[Dict[str, Any]]]:
-    buckets: Dict[str, List[Dict[str, Any]]] = {"email": [], "linux": [], "windows": [], "zeek": [], "cloud": []}
+    buckets: Dict[str, List[Dict[str, Any]]] = {"email": [], "linux": [], "windows": [], "zeek": [], "cloud": [], "agentic": []}
 
     # 1. Email balanced pack + sample dataset
     for fname in ("soc_email_balanced_pack.json", "soc_phishing_email_samples.json", "sample_soc_dataset.json"):
@@ -121,6 +121,28 @@ def collect_candidates(extra_email: Path | None, extra_linux_benign: Path | None
                 "ground_truth": "TP_MALICIOUS",
                 "source": "dataset_label",
                 "details": rec,
+            })
+
+    # 3b. ARTEX & multi-framework agentic attack pack + benign baseline (ThreatDefence)
+    ag_dir = RES_DIR / "agentic"
+    for fname, default_lbl in (("artex_and_agentic_attack_pack.ndjson", "TP_MALICIOUS"), ("agentic_benign_baseline.ndjson", "FP_BENIGN")):
+        ap_file = ag_dir / fname
+        if not ap_file.exists():
+            continue
+        for idx, rec in enumerate(_iter_records(ap_file)):
+            ev = rec.get("event") if isinstance(rec.get("event"), dict) else rec
+            lbl = _norm_label(ev.get("label") or default_lbl)
+            if lbl == "UNCERTAIN":
+                lbl = default_lbl
+            buckets["agentic"].append({
+                "id": f"agentic:{fname}:{idx}",
+                "domain": "agentic",
+                "datasource": str(rec.get("sourcetype") or ev.get("_source") or "agentic"),
+                "timestamp": rec.get("time") or "2026-12-18T10:00:00Z",
+                "rule_name": str(ev.get("_fixture_name") or ("ARTEX Agentic Attack" if lbl == "TP_MALICIOUS" else "Benign Baseline")),
+                "ground_truth": lbl,
+                "source": "dataset_label",
+                "details": ev,
             })
 
     # 4. Optional external public email corpus (e.g. SpamAssassin/Nazario CSV/JSONL with label column)

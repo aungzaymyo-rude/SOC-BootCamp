@@ -1,0 +1,22 @@
+{
+  "scenario_id": "SC03_email_phishing",
+  "name": "Email Phishing, BEC & Credential Harvesting",
+  "category": "email_phishing",
+  "playbook_targets": [
+    "PB-001"
+  ],
+  "cases_per_run": 20,
+  "recommended_runs": 3,
+  "total_planned_cases": 60,
+  "allowed_core_rules": [
+    "External Sender + Unusual TLD"
+  ],
+  "sigma_rule_count": 14,
+  "total_rule_count": 15,
+  "dataset_count": 20,
+  "positive_count": 10,
+  "benign_count": 10,
+  "verified_sigma_tp_hits": 10,
+  "verified_sigma_fp_hits": 0,
+  "description": "Isolated inbound email dataset (10 phishing/BEC + 10 benign corporate emails) evaluated strictly against Email detection rules."
+}

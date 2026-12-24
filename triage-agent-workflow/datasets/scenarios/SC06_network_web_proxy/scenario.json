@@ -1,0 +1,21 @@
+{
+  "scenario_id": "SC06_network_web_proxy",
+  "name": "Network, Proxy, DNS & Webshell Attacks",
+  "category": "network_web_proxy",
+  "playbook_targets": [
+    "PB-006",
+    "PB-012"
+  ],
+  "cases_per_run": 20,
+  "recommended_runs": 3,
+  "total_planned_cases": 60,
+  "allowed_core_rules": [],
+  "sigma_rule_count": 158,
+  "total_rule_count": 158,
+  "dataset_count": 20,
+  "positive_count": 14,
+  "benign_count": 6,
+  "verified_sigma_tp_hits": 14,
+  "verified_sigma_fp_hits": 0,
+  "description": "Isolated Webserver, Proxy, DNS tunneling, and C2 beaconing dataset evaluated strictly against Network/Web/Proxy/DNS/Zeek Sigma rules."
+}

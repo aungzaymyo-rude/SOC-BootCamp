@@ -35,6 +35,8 @@ _RAW_LABEL_MAP = {
     "phishing": "TP_MALICIOUS",
     "phish": "TP_MALICIOUS",
     "attack": "TP_MALICIOUS",
+    "agentic_attack": "TP_MALICIOUS",
+    "artex": "TP_MALICIOUS",
     "suspicious": "TP_MALICIOUS",
     "1": "TP_MALICIOUS",
     "fp": "FP_BENIGN",
@@ -119,12 +121,17 @@ def infer_hitl_ground_truth(case: Dict[str, Any]) -> Optional[Tuple[str, str]]:
 
 def infer_domain(case: Dict[str, Any]) -> str:
     ds = str(case.get("datasource") or "").lower()
+    pb = str(case.get("playbook_id") or "")
     alert = case.get("alert") or {}
     det = (alert.get("details") if isinstance(alert, dict) else None) or {}
     os_val = str(det.get("_os") or det.get("_product") or "").lower()
-    if ds == "email" or os_val == "email" or str(case.get("playbook_id") or "") == "PB-001":
+    if pb == "PB-012" or ds in ("agentic", "artex") or bool(det.get("_agentic_framework")):
+        return "agentic"
+    if pb == "PB-011" or os_val in ("cloud", "aws", "azure", "okta") or ds in ("cloud", "aws", "cloudtrail", "azure", "okta"):
+        return "cloud"
+    if ds == "email" or os_val == "email" or pb == "PB-001":
         return "email"
-    if ds in ("zeek", "network", "dns") or os_val == "zeek" or str(case.get("playbook_id") or "") == "PB-007":
+    if ds in ("zeek", "network", "dns") or os_val == "zeek" or pb == "PB-007":
         return "zeek"
     if os_val == "linux" or ds in ("linux", "auditd", "sysmon_linux", "linux_sysmon", "syslog"):
         return "linux"

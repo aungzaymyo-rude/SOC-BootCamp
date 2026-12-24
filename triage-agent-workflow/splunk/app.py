@@ -61,10 +61,36 @@ _SIGMA_BY_NAME: dict[str, Any] = {}
 _SIGMA_NAME_BY_ID: dict[str, str] = {}
 _SIGMA_RAW_YAML: dict[str, str] = {}
 _SIGMA_LOADED: bool = False
+SCENARIOS_DIR = Path(os.getenv("SPLUNK_SCENARIOS_DIR", "/app/scenarios"))
+_ACTIVE_SCENARIO_ID: str | None = None
+_ACTIVE_SCENARIO_META: dict[str, Any] | None = None
+_ACTIVE_ALLOWED_CORE_RULES: set[str] | None = None
 
 
-def _load_sigma_pack(*, force: bool = False) -> Any:
+def _list_scenario_metas() -> list[dict[str, Any]]:
+    if not SCENARIOS_DIR.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for sub in sorted(SCENARIOS_DIR.iterdir()):
+        if not sub.is_dir():
+            continue
+        meta_path = sub / "scenario.json"
+        if not meta_path.is_file():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(meta, dict) and meta.get("scenario_id"):
+                meta["has_rules"] = (sub / "rules.jsonl").is_file()
+                meta["has_dataset"] = (sub / "dataset.ndjson").is_file()
+                out.append(meta)
+        except Exception:
+            continue
+    return out
+
+
+def _load_sigma_pack(*, force: bool = False, scenario_id: str | None = None) -> Any:
     global _SIGMA_ENGINE, _SIGMA_BY_NAME, _SIGMA_NAME_BY_ID, _SIGMA_RAW_YAML, _SIGMA_LOADED
+    global _ACTIVE_SCENARIO_ID, _ACTIVE_SCENARIO_META, _ACTIVE_ALLOWED_CORE_RULES
     if _SIGMA_LOADED and not force:
         return _SIGMA_ENGINE
     _SIGMA_LOADED = True
@@ -75,13 +101,27 @@ def _load_sigma_pack(*, force: bool = False) -> Any:
     if not ENABLE_SIGMA_PACK or SigmaEngine is None:
         return None
     pack_files: list[Path] = []
-    if SIGMA_PACK_PATH.is_file():
-        pack_files.append(SIGMA_PACK_PATH)
-        # Also load any sibling domain packs (e.g., email_sigma_pack.jsonl) when using the default rules/ dir
-        if SIGMA_PACK_PATH.name == "sigma_pack.jsonl" and SIGMA_PACK_PATH.parent.is_dir():
-            for extra in sorted(SIGMA_PACK_PATH.parent.glob("*_sigma_pack.jsonl")):
-                if extra != SIGMA_PACK_PATH:
-                    pack_files.append(extra)
+    if scenario_id:
+        sdir = SCENARIOS_DIR / scenario_id
+        smeta_path = sdir / "scenario.json"
+        srules_path = sdir / "rules.jsonl"
+        if not smeta_path.is_file() or not srules_path.is_file():
+            raise FileNotFoundError(f"Scenario '{scenario_id}' not found in {SCENARIOS_DIR}")
+        smeta = json.loads(smeta_path.read_text(encoding="utf-8"))
+        _ACTIVE_SCENARIO_ID = str(smeta.get("scenario_id") or scenario_id)
+        _ACTIVE_SCENARIO_META = smeta
+        _ACTIVE_ALLOWED_CORE_RULES = set(smeta.get("allowed_core_rules") or [])
+        pack_files.append(srules_path)
+    else:
+        _ACTIVE_SCENARIO_ID = None
+        _ACTIVE_SCENARIO_META = None
+        _ACTIVE_ALLOWED_CORE_RULES = None
+        if SIGMA_PACK_PATH.is_file():
+            pack_files.append(SIGMA_PACK_PATH)
+            if SIGMA_PACK_PATH.name == "sigma_pack.jsonl" and SIGMA_PACK_PATH.parent.is_dir():
+                for extra in sorted(SIGMA_PACK_PATH.parent.glob("*_sigma_pack.jsonl")):
+                    if extra != SIGMA_PACK_PATH:
+                        pack_files.append(extra)
     if not pack_files:
         return None
     eng = SigmaEngine()
@@ -200,6 +240,14 @@ RECON_CMD_RE = re.compile(
 app = FastAPI(title="Splunk-Light HEC & Search", version="1.0.0")
 
 
+@app.middleware("http")
+async def _no_store_html(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" and "text/html" in response.headers.get("content-type", ""):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
+
+
 class TuneRequest(BaseModel):
     decision: Literal["approved_all", "approved_verdict_only"]
     case_id: str = Field(default="", max_length=200)
@@ -214,11 +262,18 @@ class DryRunTuneRequest(BaseModel):
 
 
 class CloseAlertRequest(BaseModel):
-    decision: Literal["approved_all", "approved_verdict_only"]
+    decision: Literal["approved_all", "approved_verdict_only", "escalated_override"]
     status: Literal["CLOSED_BENIGN_FP", "ESCALATED", "CLOSED"]
     case_id: str = Field(default="", max_length=200)
     reviewer: str = Field(default="SOC Analyst", max_length=200)
     analyst_notes: str = Field(default="", max_length=2000)
+    verdict: str = Field(default="", max_length=300)
+    response_action: str = Field(default="", max_length=2000)
+
+
+class ActivateScenarioRequest(BaseModel):
+    clear_data: bool = True
+    ingest_dataset: bool = True
 
 
 def _utcnow() -> datetime:
@@ -347,6 +402,10 @@ def init_db() -> None:
             ("triage_case_id", "TEXT NOT NULL DEFAULT ''"),
             ("forwarded_at", "TEXT NOT NULL DEFAULT ''"),
             ("forward_error", "TEXT NOT NULL DEFAULT ''"),
+            ("verdict", "TEXT NOT NULL DEFAULT ''"),
+            ("response_action", "TEXT NOT NULL DEFAULT ''"),
+            ("closed_by", "TEXT NOT NULL DEFAULT ''"),
+            ("decision", "TEXT NOT NULL DEFAULT ''"),
         ):
             if col_name not in existing_alert_cols:
                 connection.execute(f"ALTER TABLE alerts ADD COLUMN {col_name} {col_def}")
@@ -733,6 +792,8 @@ def _ingest(connection: sqlite3.Connection, payload: dict[str, Any]) -> dict[str
         alerts.append({"alert_id": alert_id, "rule_name": rname, "status": "OPEN"})
 
     for row in connection.execute("SELECT * FROM rules WHERE enabled=1"):
+        if _ACTIVE_ALLOWED_CORE_RULES is not None and row["rule_name"] not in _ACTIVE_ALLOWED_CORE_RULES:
+            continue
         tuning = json.loads(row["tuning_json"])
         if _detection_matches(row["rule_name"], payload, columns) and _match_tuning(
             row["rule_name"], ev_dict, tuning
@@ -1317,6 +1378,8 @@ def _rule_rows(
             }
     result: list[dict[str, Any]] = []
     for idx, row in enumerate(rows, start=1):
+        if _ACTIVE_ALLOWED_CORE_RULES is not None and row["rule_name"] not in _ACTIVE_ALLOWED_CORE_RULES:
+            continue
         tuning = json.loads(row["tuning_json"])
         is_tuned = _is_tuning_active(tuning)
         meta = latest_tuned.get(row["rule_name"], {}) if is_tuned else {}
@@ -1432,7 +1495,103 @@ def health():
         "auto_forward_alerts": _auto_forward_enabled(),
         "sigma_pack_enabled": ENABLE_SIGMA_PACK,
         "sigma_rules_loaded": len(_SIGMA_BY_NAME),
+        "active_scenario_id": _ACTIVE_SCENARIO_ID,
+        "active_scenario": _ACTIVE_SCENARIO_META,
     }
+
+
+@app.get("/api/scenarios", dependencies=[Depends(require_token)])
+def list_scenarios():
+    return {
+        "active_scenario_id": _ACTIVE_SCENARIO_ID,
+        "active_scenario": _ACTIVE_SCENARIO_META,
+        "scenarios": _list_scenario_metas(),
+    }
+
+
+@app.post("/api/scenarios/{scenario_id}/activate", dependencies=[Depends(require_token)])
+async def activate_scenario(scenario_id: str, payload: ActivateScenarioRequest | None = None):
+    req = payload or ActivateScenarioRequest()
+    safe_id = Path(scenario_id).name
+    if safe_id != scenario_id or not (SCENARIOS_DIR / safe_id / "scenario.json").is_file():
+        raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found")
+    _load_sigma_pack(force=True, scenario_id=safe_id)
+    ingested_ids: list[int] = []
+    alerts_created: list[dict[str, Any]] = []
+    with _db() as connection:
+        if req.clear_data:
+            connection.execute("DELETE FROM alerts")
+            connection.execute("DELETE FROM events")
+        if req.ingest_dataset:
+            ds_path = SCENARIOS_DIR / safe_id / "dataset.ndjson"
+            if ds_path.is_file():
+                raw = ds_path.read_bytes()
+                parsed_payloads = _parse_upload_payload(raw)
+                for ev_payload in parsed_payloads:
+                    stored = _ingest(connection, ev_payload)
+                    ingested_ids.append(stored["event_id"])
+                    alerts_created.extend(stored["alerts"])
+        _record_audit(
+            connection,
+            "scenario_activated",
+            safe_id,
+            "splunk-ui",
+            {
+                "clear_data": req.clear_data,
+                "ingest_dataset": req.ingest_dataset,
+                "sigma_rules_loaded": len(_SIGMA_BY_NAME),
+                "core_rules_allowed": len(_ACTIVE_ALLOWED_CORE_RULES or set()),
+                "events_ingested": len(ingested_ids),
+                "alerts_created": len(alerts_created),
+            },
+        )
+    if alerts_created:
+        _notify_forwarder()
+    return {
+        "status": "activated",
+        "scenario_id": _ACTIVE_SCENARIO_ID,
+        "scenario": _ACTIVE_SCENARIO_META,
+        "sigma_rules_loaded": len(_SIGMA_BY_NAME),
+        "core_rules_allowed": len(_ACTIVE_ALLOWED_CORE_RULES or set()),
+        "events_ingested": len(ingested_ids),
+        "alerts_created": len(alerts_created),
+        "auto_forward_enabled": _auto_forward_enabled(),
+    }
+
+
+@app.post("/api/scenarios/reset-all", dependencies=[Depends(require_token)])
+def reset_all_scenarios():
+    _load_sigma_pack(force=True, scenario_id=None)
+    with _db() as connection:
+        _record_audit(
+            connection,
+            "scenario_reset_all",
+            "all_rules",
+            "splunk-ui",
+            {"sigma_rules_loaded": len(_SIGMA_BY_NAME)},
+        )
+    return {
+        "status": "reset",
+        "active_scenario_id": None,
+        "sigma_rules_loaded": len(_SIGMA_BY_NAME),
+    }
+
+
+@app.delete("/api/telemetry", dependencies=[Depends(require_token)])
+def clear_telemetry():
+    with _db() as connection:
+        a_cnt = connection.execute("SELECT COUNT(*) FROM alerts").fetchone()[0]
+        e_cnt = connection.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        connection.execute("DELETE FROM alerts")
+        connection.execute("DELETE FROM events")
+        _record_audit(
+            connection,
+            "telemetry_cleared",
+            "events_and_alerts",
+            "splunk-ui",
+            {"deleted_alerts": a_cnt, "deleted_events": e_cnt, "active_scenario_id": _ACTIVE_SCENARIO_ID},
+        )
+    return {"status": "cleared", "deleted_alerts": a_cnt, "deleted_events": e_cnt}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1544,17 +1703,43 @@ main{width:100%;max-width:1600px;margin:0 auto;padding:16px 20px 40px}.hidden{di
 
   <!-- TAB 2: ALERTS -->
   <div id="tab-alerts" class="hidden">
-    <section class="panel">
-      <div class="panel-head">
-        <div><h2>Detection alerts</h2><p>Alerts generated by deterministic rules at ingest time and forwarded into the triage queue.</p></div>
-        <select id="alertStatusFilter" class="filter-control" style="width:180px;margin:0;" onchange="renderAlerts(alertsCache)">
-          <option value="all">Status: All</option>
-          <option value="OPEN">Status: OPEN</option>
-          <option value="ESCALATED">Status: ESCALATED</option>
-          <option value="CLOSED_BENIGN_FP">Status: CLOSED_BENIGN_FP</option>
-        </select>
+    <section class="panel" style="margin-bottom:12px;">
+      <div class="panel-head" style="flex-wrap:wrap;gap:10px;">
+        <div>
+          <h2>Isolated Scenario &amp; Category Runner <span id="activeScenarioBadge" class="tag" style="margin-left:8px;">All Categories</span></h2>
+          <p>Load one isolated category (only its detection rules + its 20-case dataset) so rules and alerts never mix across categories.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <select id="scenarioSelect" class="filter-control" style="max-width:340px;margin:0;">
+            <option value="">Loading scenarios…</option>
+          </select>
+          <button id="loadScenarioBtn" class="button button-primary btn-sm" type="button" onclick="activateSelectedScenario()">Load Isolated Scenario</button>
+          <button id="resetScenarioBtn" class="button btn-sm" type="button" onclick="resetAllScenarios()">Reset All Rules</button>
+          <button id="clearTelemetryBtn" class="button btn-sm btn-danger" type="button" onclick="clearTelemetry()">Clear Alerts &amp; Events</button>
+        </div>
       </div>
-      <div class="table-wrap"><table class="data-table"><thead><tr><th>Status</th><th>Forwarding / Case</th><th>Rule</th><th>Host</th><th>Created</th><th>Alert ID</th></tr></thead><tbody id="alerts"><tr><td class="empty" colspan="6">Loading alerts…</td></tr></tbody></table></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head" style="flex-wrap:wrap;gap:10px;">
+        <div>
+          <h2>Detection alerts <span id="alertsSummaryMeta" class="muted mono" style="font-size:11.5px;font-weight:400;margin-left:8px;"></span></h2>
+          <p>Forwarded alerts automatically leave <strong>Active Queue</strong> and move to <strong>In Triage</strong> until the Triage Agent writes back the response action &amp; closes them.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <select id="alertQueueView" class="filter-control" style="width:205px;margin:0;" onchange="renderAlerts(alertsCache)">
+            <option value="active" selected>View: Active Queue (Unforwarded)</option>
+            <option value="in_triage">View: In Triage (Forwarded)</option>
+            <option value="closed">View: Closed / Resolved</option>
+            <option value="all">View: All Alerts</option>
+          </select>
+          <select id="alertRuleFilter" class="filter-control" style="max-width:240px;margin:0;" onchange="renderAlerts(alertsCache)">
+            <option value="all">Rule: All</option>
+          </select>
+          <input id="alertSearch" class="filter-control" type="search" style="width:185px;margin:0;" placeholder="Search rule, host, case, ID…" oninput="renderAlerts(alertsCache)" />
+        </div>
+      </div>
+      <div class="table-wrap"><table class="data-table"><thead><tr><th>Status</th><th>Forwarding / Case</th><th>Action</th><th>Rule</th><th>Host</th><th>Triage Verdict &amp; Response Action</th><th>Created / Closed</th></tr></thead><tbody id="alerts"><tr><td class="empty" colspan="7">Loading alerts…</td></tr></tbody></table></div>
     </section>
   </div>
 
@@ -1755,10 +1940,46 @@ function renderEvents(data){
 
 function renderAlerts(items){
   alertsCache=items||[];
+  const view=document.getElementById('alertQueueView')?.value||'active';
+  const matchesView=(a)=>{
+    const fs=a.forward_status||'PENDING';
+    const isClosed=a.status!=='OPEN';
+    if(view==='active')return !isClosed && fs!=='FORWARDED';
+    if(view==='in_triage')return !isClosed && fs==='FORWARDED';
+    if(view==='closed')return isClosed;
+    return true;
+  };
+  const viewPool=alertsCache.filter(matchesView);
+  const ruleCounts=new Map();
+  for(const a of viewPool){ruleCounts.set(a.rule_name,(ruleCounts.get(a.rule_name)||0)+1);}
+  const rSel=document.getElementById('alertRuleFilter');
+  if(rSel){
+    const prev=rSel.value||'all';
+    const sorted=[...ruleCounts.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+    rSel.replaceChildren();
+    const allOpt=document.createElement('option');allOpt.value='all';allOpt.textContent=`Rule: All (${sorted.length} distinct)`;rSel.append(allOpt);
+    for(const [rn,ct] of sorted){
+      const o=document.createElement('option');o.value=rn;o.textContent=`${rn.slice(0,55)} (${ct})`;rSel.append(o);
+    }
+    rSel.value=ruleCounts.has(prev)?prev:'all';
+  }
   const body=document.getElementById('alerts');body.replaceChildren();
-  const filter=document.getElementById('alertStatusFilter')?.value||'all';
-  const visible=filter==='all'?alertsCache:alertsCache.filter(a=>a.status===filter);
-  if(!visible.length){emptyRow(body,'No alerts match this filter.',6);return;}
+  const rFilter=document.getElementById('alertRuleFilter')?.value||'all';
+  const q=(document.getElementById('alertSearch')?.value||'').trim().toLowerCase();
+  const visible=viewPool.filter(a=>{
+    if(rFilter!=='all'&&a.rule_name!==rFilter)return false;
+    if(q&&![a.rule_name,a.host,a.alert_id,a.triage_case_id,a.verdict,a.response_action].join(' ').toLowerCase().includes(q))return false;
+    return true;
+  });
+  const activeCt=alertsCache.filter(a=>a.status==='OPEN'&&(a.forward_status||'PENDING')!=='FORWARDED').length;
+  const inTriageCt=alertsCache.filter(a=>a.status==='OPEN'&&(a.forward_status||'PENDING')==='FORWARDED').length;
+  const closedCt=alertsCache.filter(a=>a.status!=='OPEN').length;
+  const meta=document.getElementById('alertsSummaryMeta');
+  if(meta)meta.textContent=`Active: ${activeCt} · In Triage: ${inTriageCt} · Closed: ${closedCt} · Showing ${visible.length}`;
+  if(!visible.length){
+    const msg=view==='active'?'Active queue is empty — all alerts have been forwarded or closed.':(view==='in_triage'?'No alerts currently waiting in Triage.':'No alerts match this filter.');
+    emptyRow(body,msg,7);return;
+  }
   for(const alert of visible){
     const row=document.createElement('tr'),sc=document.createElement('td');
     text(sc,'span',`tag ${alert.status==='OPEN'?'open':'closed'}`,alert.status);row.append(sc);
@@ -1767,18 +1988,35 @@ function renderAlerts(items){
     text(fc,'span',`tag ${fs==='FORWARDED'?'enabled':(fs==='FAILED'?'disabled':'open')}`,fs);
     if(alert.triage_case_id){text(fc,'div','mono',alert.triage_case_id).style.marginTop='4px';}
     if(alert.forward_error){const e=text(fc,'div','',alert.forward_error);e.style.color='#fca5a5';e.style.fontSize='10.5px';e.style.maxWidth='220px';e.style.whiteSpace='normal';}
-    if(alert.status==='OPEN'&&fs!=='FORWARDED'){
-      const btn=text(fc,'button','button btn-sm','Retry');btn.style.marginLeft='6px';
-      btn.addEventListener('click',()=>retryForward(alert.alert_id,btn));
-    }
     row.append(fc);
+    const ac=document.createElement('td');
+    if(alert.status!=='OPEN'){
+      text(ac,'span','tag closed',alert.decision||'CLOSED');
+    }else{
+      const fwdLabel=fs==='FORWARDED'?'Re-Forward':'Forward';
+      const btn=text(ac,'button',`button btn-sm ${fs==='FORWARDED'?'':'button-primary'}`,fwdLabel);
+      btn.title='Forward alert to Triage Agent and remove from Active Queue';
+      btn.addEventListener('click',()=>retryForward(alert.alert_id,btn,fwdLabel));
+    }
+    row.append(ac);
     const rc=document.createElement('td');
     const rlink=text(rc,'a','',alert.rule_name);rlink.href='#rules';
     rlink.addEventListener('click',e=>{e.preventDefault();switchTab('rules');});
     row.append(rc);
     text(row,'td','host',alert.host||'—');
-    text(row,'td','',formatTime(alert.created_at));
-    const id=text(row,'td','mono',alert.alert_id);id.title=alert.alert_id;
+    const vc=document.createElement('td');
+    if(alert.verdict||alert.response_action){
+      if(alert.verdict){const v=text(vc,'div','',alert.verdict);v.style.fontWeight='600';v.style.fontSize='11.5px';}
+      if(alert.response_action){const ra=text(vc,'div','muted',alert.response_action);ra.style.fontSize='11px';ra.style.maxWidth='280px';ra.style.whiteSpace='normal';}
+      if(alert.closed_by){const cb=text(vc,'div','mono',`by ${alert.closed_by}`);cb.style.fontSize='10.5px';cb.style.color='#93c5fd';}
+    }else{
+      text(vc,'span','muted',fs==='FORWARDED'?'Awaiting triage write-back…':'—');
+    }
+    row.append(vc);
+    const tc=document.createElement('td');
+    text(tc,'div','',formatTime(alert.created_at));
+    if(alert.closed_at){const cl=text(tc,'div','muted',`Closed: ${formatTime(alert.closed_at)}`);cl.style.fontSize='10.5px';}
+    row.append(tc);
     body.append(row);
   }
 }
@@ -2019,12 +2257,15 @@ async function resetRuleTuning(name,btn){
   }catch(err){feedback.textContent=`Reset failed: ${err.message}`;feedback.className='feedback error';btn.disabled=false;}
 }
 
-async function retryForward(alertId,btn){
+async function retryForward(alertId,btn,origLabel='Forward'){
   btn.disabled=true;btn.textContent='Sending…';
   try{
-    await apiJson('/api/forward-alert/'+encodeURIComponent(alertId),{method:'POST'});
+    const res=await apiJson('/api/forward-alert/'+encodeURIComponent(alertId)+'?async_mode=true',{method:'POST'});
+    const cid=res?.triage?.case_id||'queued';
+    feedback.textContent=`Forwarded alert ${alertId.slice(0,8)}… → ${cid}`;
+    feedback.className='feedback success';
     await loadDashboard();
-  }catch(err){feedback.textContent=`Forward failed: ${err.message}`;feedback.className='feedback error';btn.disabled=false;btn.textContent='Retry';}
+  }catch(err){feedback.textContent=`Forward failed: ${err.message}`;feedback.className='feedback error';btn.disabled=false;btn.textContent=origLabel;}
 }
 
 async function uploadDataset(){
@@ -2125,21 +2366,22 @@ async function loadDashboard(){
     const form=new FormData(document.getElementById('filters'));const params=new URLSearchParams();
     for(const [k,v] of form.entries())if(v)params.set(k,v);
     params.set('limit','100');
-    const [health,events,rules,alerts]=await Promise.all([
-      apiJson('/health'),apiJson('/api/events/search?'+params.toString()),apiJson('/api/rules'),apiJson('/api/alerts')
+    const [health,events,rules,alerts,scen]=await Promise.all([
+      apiJson('/health'),apiJson('/api/events/search?'+params.toString()),apiJson('/api/rules'),apiJson('/api/alerts?limit=500'),apiJson('/api/scenarios').catch(()=>({scenarios:[]}))
     ]);
     const evItems=events.events||[],rItems=rules.rules||[],aItems=alerts.alerts||[];
-    const openCt=aItems.filter(a=>a.status==='OPEN').length;
+    const activePendingCt=aItems.filter(a=>a.status==='OPEN'&&(a.forward_status||'PENDING')!=='FORWARDED').length;
     const tunedCt=rItems.filter(r=>r.is_tuned||(r.tuning?.required_any?.length)||(r.tuning?.exclusions?.length)).length;
     document.getElementById('eventCount').textContent=events.total??evItems.length;
     document.getElementById('eventWindow').textContent=`Matching records · ${form.get('since_hours')}h window`;
-    document.getElementById('openAlertCount').textContent=openCt;
+    document.getElementById('openAlertCount').textContent=activePendingCt;
     document.getElementById('alertCount').textContent=aItems.length;
     document.getElementById('ruleCount').textContent=rItems.filter(r=>r.enabled).length;
     document.getElementById('tunedRuleCount').textContent=tunedCt;
 
-    const ob=document.getElementById('openAlertBadge');ob.textContent=openCt;ob.classList.toggle('zero',openCt===0);
+    const ob=document.getElementById('openAlertBadge');ob.textContent=activePendingCt;ob.classList.toggle('zero',activePendingCt===0);
     const tb=document.getElementById('tunedRuleBadge');tb.textContent=`${tunedCt} tuned`;tb.classList.toggle('zero',tunedCt===0);
+    renderScenarioControls(scen,health);
 
     renderEvents(events);renderAlerts(aItems);renderRules(rItems);
     const st=document.getElementById('connectionState');st.className='state ok';st.lastElementChild.textContent=`${health.events??0} events`;
@@ -2153,6 +2395,79 @@ async function loadDashboard(){
     feedback.textContent=`Could not load SIEM data: ${err.message}`;feedback.className='feedback error';
     const st=document.getElementById('connectionState');st.className='state error';st.lastElementChild.textContent='Disconnected';
   }finally{loading=false;document.getElementById('refresh').disabled=false;}
+}
+
+function renderScenarioControls(scen,health){
+  const sel=document.getElementById('scenarioSelect');
+  const badge=document.getElementById('activeScenarioBadge');
+  const activeId=health?.active_scenario_id||scen?.active_scenario_id||'';
+  if(badge){
+    if(activeId){
+      const m=health?.active_scenario||scen?.active_scenario||{};
+      badge.textContent=`ISOLATED: ${activeId} (${m.total_rule_count||health?.sigma_rules_loaded||0} rules · ${m.cases_per_run||20}×${m.recommended_runs||3})`;
+      badge.className='tag enabled';
+    }else{
+      badge.textContent=`All Categories (${(health?.sigma_rules_loaded||0)+10} rules)`;
+      badge.className='tag';
+    }
+  }
+  if(!sel)return;
+  const list=scen?.scenarios||[];
+  const prev=sel.value||activeId;
+  sel.replaceChildren();
+  if(!list.length){
+    const o=document.createElement('option');o.value='';o.textContent='No scenario folders found';sel.append(o);return;
+  }
+  for(const s of list){
+    const o=document.createElement('option');
+    o.value=s.scenario_id;
+    o.textContent=`${s.scenario_id} — ${s.total_rule_count} rules · ${s.dataset_count} cases (${s.cases_per_run}×${s.recommended_runs})`;
+    sel.append(o);
+  }
+  if(prev && list.some(x=>x.scenario_id===prev))sel.value=prev;
+}
+
+async function activateSelectedScenario(){
+  const sel=document.getElementById('scenarioSelect');
+  const sid=sel?.value;
+  if(!sid)return;
+  const btn=document.getElementById('loadScenarioBtn');
+  if(btn){btn.disabled=true;btn.textContent='Loading…';}
+  try{
+    const res=await apiJson(`/api/scenarios/${encodeURIComponent(sid)}/activate`,{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({clear_data:true,ingest_dataset:true}),
+    });
+    feedback.textContent=`Loaded isolated scenario ${res.scenario_id}: ${res.sigma_rules_loaded+res.core_rules_allowed} category rules active, ${res.events_ingested} events ingested, ${res.alerts_created} alerts created.`;
+    feedback.className='feedback success';
+    const qv=document.getElementById('alertQueueView');if(qv)qv.value='active';
+    await loadDashboard();
+  }catch(err){feedback.textContent=`Failed to load scenario: ${err.message}`;feedback.className='feedback error';}
+  finally{if(btn){btn.disabled=false;btn.textContent='Load Isolated Scenario';}}
+}
+
+async function resetAllScenarios(){
+  const btn=document.getElementById('resetScenarioBtn');
+  if(btn)btn.disabled=true;
+  try{
+    const res=await apiJson('/api/scenarios/reset-all',{method:'POST'});
+    feedback.textContent=`Reset to All Categories (${res.sigma_rules_loaded+10} rules active).`;
+    feedback.className='feedback success';
+    await loadDashboard();
+  }catch(err){feedback.textContent=`Reset failed: ${err.message}`;feedback.className='feedback error';}
+  finally{if(btn)btn.disabled=false;}
+}
+
+async function clearTelemetry(){
+  const btn=document.getElementById('clearTelemetryBtn');
+  if(btn)btn.disabled=true;
+  try{
+    const res=await apiJson('/api/telemetry',{method:'DELETE'});
+    feedback.textContent=`Cleared ${res.deleted_alerts} alert(s) and ${res.deleted_events} event(s).`;
+    feedback.className='feedback success';
+    await loadDashboard();
+  }catch(err){feedback.textContent=`Clear failed: ${err.message}`;feedback.className='feedback error';}
+  finally{if(btn)btn.disabled=false;}
 }
 
 let autoForwardState=true;
@@ -2607,7 +2922,7 @@ def get_metrics(since_hours: int = Query(default=168, ge=0, le=8760)):
                 "tuning_changes": b["tuning_changes"],
             }
         )
-    by_rule.sort(key=lambda x: x["rule_id"])
+    by_rule.sort(key=lambda x: (-x["total_alerts"], x["rule_id"]))
 
     return {
         "since_hours": since_hours,
@@ -2648,18 +2963,19 @@ def get_metrics(since_hours: int = Query(default=168, ge=0, le=8760)):
 
 
 @app.get("/api/alerts", dependencies=[Depends(require_token)])
-def list_alerts(status: str | None = None):
+def list_alerts(status: str | None = None, limit: int = Query(default=500, ge=1, le=2000)):
     with _db() as connection:
         if status:
             rows = connection.execute(
                 """SELECT a.*, e.host FROM alerts a JOIN events e ON e.id=a.event_id
-                   WHERE a.status=? ORDER BY a.created_at DESC LIMIT 100""",
-                (status,),
+                   WHERE a.status=? ORDER BY a.created_at DESC LIMIT ?""",
+                (status, limit),
             ).fetchall()
         else:
             rows = connection.execute(
                 """SELECT a.*, e.host FROM alerts a JOIN events e ON e.id=a.event_id
-                   ORDER BY a.created_at DESC LIMIT 100"""
+                   ORDER BY a.created_at DESC LIMIT ?""",
+                (limit,),
             ).fetchall()
     return {
         "alerts": [
@@ -2676,6 +2992,10 @@ def list_alerts(status: str | None = None):
                 "triage_case_id": row["triage_case_id"],
                 "forwarded_at": row["forwarded_at"],
                 "forward_error": row["forward_error"],
+                "verdict": row["verdict"] if "verdict" in row.keys() else "",
+                "response_action": row["response_action"] if "response_action" in row.keys() else "",
+                "closed_by": row["closed_by"] if "closed_by" in row.keys() else "",
+                "decision": row["decision"] if "decision" in row.keys() else "",
             }
             for row in rows
         ]
@@ -2963,21 +3283,23 @@ def close_alert(alert_id: str, payload: CloseAlertRequest):
         row = connection.execute("SELECT * FROM alerts WHERE alert_id=?", (alert_id,)).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Alert not found")
-        if payload.decision != "approved_all":
-            _record_audit(
-                connection,
-                "alert_close_rejected",
-                alert_id,
-                payload.reviewer,
-                {"decision": payload.decision, "case_id": payload.case_id},
-            )
-            return {"status": "SKIPPED_VERDICT_ONLY", "alert_id": alert_id}
-        if row["status"] != "OPEN":
-            raise HTTPException(status_code=409, detail="Alert is already closed or escalated")
         closed_at = _iso()
+        response_action = (payload.response_action or payload.analyst_notes or f"Closed via {payload.decision}").strip()[:2000]
         connection.execute(
-            "UPDATE alerts SET status=?, closed_at=? WHERE alert_id=?",
-            (payload.status, closed_at, alert_id),
+            """UPDATE alerts
+               SET status=?, closed_at=?, verdict=?, response_action=?, closed_by=?, decision=?,
+                   triage_case_id=CASE WHEN triage_case_id='' THEN ? ELSE triage_case_id END
+               WHERE alert_id=?""",
+            (
+                payload.status,
+                closed_at,
+                payload.verdict[:300],
+                response_action,
+                payload.reviewer[:200],
+                payload.decision,
+                payload.case_id[:200],
+                alert_id,
+            ),
         )
         _record_audit(
             connection,
@@ -2988,10 +3310,20 @@ def close_alert(alert_id: str, payload: CloseAlertRequest):
                 "status": payload.status,
                 "decision": payload.decision,
                 "case_id": payload.case_id,
+                "verdict": payload.verdict,
+                "response_action": response_action,
                 "analyst_notes": payload.analyst_notes,
             },
         )
-    return {"status": payload.status, "alert_id": alert_id, "closed_at": closed_at}
+    return {
+        "status": payload.status,
+        "alert_id": alert_id,
+        "decision": payload.decision,
+        "verdict": payload.verdict,
+        "response_action": response_action,
+        "closed_by": payload.reviewer,
+        "closed_at": closed_at,
+    }
 
 
 @app.get("/api/audit", dependencies=[Depends(require_token)])
@@ -3068,7 +3400,7 @@ def _normalize_alert(alert_id: str, rule_name: str, event: dict[str, Any], times
 
 
 @app.post("/api/forward-alert/{alert_id}", dependencies=[Depends(require_token)])
-async def forward_alert(alert_id: str):
+async def forward_alert(alert_id: str, async_mode: bool = True):
     with _db() as connection:
         row = connection.execute(
             """SELECT a.*, e.event_time, e.event_json FROM alerts a
@@ -3083,7 +3415,7 @@ async def forward_alert(alert_id: str):
             row["rule_name"],
             row["event_json"],
             row["event_time"],
-            async_mode=False,
+            async_mode=async_mode,
             actor="splunk-light",
         )
     except (httpx.HTTPError, ValueError) as exc:

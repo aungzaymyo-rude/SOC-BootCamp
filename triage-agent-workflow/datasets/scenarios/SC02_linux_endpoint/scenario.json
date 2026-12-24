@@ -1,0 +1,24 @@
+{
+  "scenario_id": "SC02_linux_endpoint",
+  "name": "Linux Endpoint & Auditd Attacks",
+  "category": "linux_endpoint",
+  "playbook_targets": [
+    "PB-003",
+    "PB-005",
+    "PB-007",
+    "PB-008",
+    "PB-009"
+  ],
+  "cases_per_run": 20,
+  "recommended_runs": 3,
+  "total_planned_cases": 60,
+  "allowed_core_rules": [],
+  "sigma_rule_count": 196,
+  "total_rule_count": 196,
+  "dataset_count": 20,
+  "positive_count": 14,
+  "benign_count": 6,
+  "verified_sigma_tp_hits": 14,
+  "verified_sigma_fp_hits": 0,
+  "description": "Isolated Linux process, shell, persistence, and privilege escalation dataset evaluated strictly against Linux Sigma rules."
+}

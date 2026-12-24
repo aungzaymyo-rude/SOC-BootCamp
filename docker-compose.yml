@@ -88,6 +88,7 @@ services:
       - "8089"
     volumes:
       - splunk-light-data:/app/data
+      - ./triage-agent-workflow/datasets/scenarios:/app/scenarios:ro
     networks:
       internal_net:
         aliases:
