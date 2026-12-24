@@ -443,12 +443,23 @@ class ResearchMonitor:
             d["metrics"] = {}
         return d
 
-    def compute_metrics(self, cases: Iterable[Dict[str, Any]], *, source_filter: Optional[str] = None) -> Dict[str, Any]:
+    def compute_metrics(
+        self,
+        cases: Iterable[Dict[str, Any]],
+        *,
+        source_filter: Optional[str] = None,
+        engine_filter: str = "llm_only",
+    ) -> Dict[str, Any]:
         case_list = list(cases)
         gt_map = self.get_all_labels(source_filter=source_filter if source_filter in VALID_SOURCES else None)
+        eng_mode = engine_filter if engine_filter in ("llm_only", "fallback_only", "all") else "llm_only"
 
         scored_rows: List[Dict[str, Any]] = []
         audit_rows: List[Dict[str, Any]] = []
+        llm_completed_total = 0
+        fallback_completed_total = 0
+        fallback_excluded_count = 0
+        llm_excluded_count = 0
         uncertain_count = 0
         reviewed_count = 0
         human_count = 0
@@ -483,7 +494,19 @@ class ResearchMonitor:
             pipe = str(c.get("pipeline_status") or "")
             if pipe in ("QUEUED", "PROCESSING"):
                 continue
-            model = str(c.get("model_used") or "").strip() or "Deterministic (no LLM)"
+            raw_model = str(c.get("model_used") or "").strip()
+            is_llm_case = bool(c.get("llm_used")) and bool(raw_model) and not raw_model.lower().startswith("deterministic")
+            if is_llm_case:
+                llm_completed_total += 1
+            else:
+                fallback_completed_total += 1
+            if eng_mode == "llm_only" and not is_llm_case:
+                fallback_excluded_count += 1
+                continue
+            if eng_mode == "fallback_only" and is_llm_case:
+                llm_excluded_count += 1
+                continue
+            model = raw_model or "Deterministic (no LLM)"
             domain = infer_domain(c)
             pb_id = str(c.get("playbook_id") or "PB-003")
             pred_bin, p_raw, p_fin, capped, raw_conf, final_conf, scale = _case_prediction(c)
@@ -585,6 +608,8 @@ class ResearchMonitor:
                 "domain": domain,
                 "playbook_id": pb_id,
                 "model_used": model,
+                "is_llm": is_llm_case,
+                "triage_engine": "llm_agentic" if is_llm_case else "deterministic_fallback",
                 "ai_verdict": sr.get("verdict") or "",
                 "ai_scale": scale,
                 "raw_conf": raw_conf,
@@ -644,12 +669,20 @@ class ResearchMonitor:
         d_sorted = sorted(durations)
         audit_rows.sort(key=lambda r: r["created_at"], reverse=True)
 
+        total_completed_all = llm_completed_total + fallback_completed_total
         return {
             "generated_at": self._utcnow(),
             "source_filter": source_filter or "all",
+            "engine_filter": eng_mode,
             "counts": {
                 "total_cases": len(case_list),
                 "completed_cases": len(audit_rows),
+                "completed_all_engines": total_completed_all,
+                "llm_completed_cases": llm_completed_total,
+                "fallback_completed_cases": fallback_completed_total,
+                "llm_coverage_pct": round(100.0 * llm_completed_total / total_completed_all, 1) if total_completed_all else None,
+                "fallback_excluded_count": fallback_excluded_count,
+                "llm_excluded_count": llm_excluded_count,
                 "labeled_total": len(scored_rows) + uncertain_count,
                 "labeled_binary": len(scored_rows),
                 "labeled_uncertain": uncertain_count,
@@ -697,11 +730,17 @@ class ResearchMonitor:
             "cases": audit_rows[:500],
         }
 
-    def export_csv(self, cases: Iterable[Dict[str, Any]], *, source_filter: Optional[str] = None) -> str:
-        metrics = self.compute_metrics(cases, source_filter=source_filter)
+    def export_csv(
+        self,
+        cases: Iterable[Dict[str, Any]],
+        *,
+        source_filter: Optional[str] = None,
+        engine_filter: str = "llm_only",
+    ) -> str:
+        metrics = self.compute_metrics(cases, source_filter=source_filter, engine_filter=engine_filter)
         cols = [
             "case_id", "created_at", "rule_name", "domain", "playbook_id",
-            "model_used", "ai_verdict", "ai_scale", "raw_conf", "final_conf", "capped",
+            "triage_engine", "model_used", "ai_verdict", "ai_scale", "raw_conf", "final_conf", "capped",
             "primary_action", "hitl_status", "decision", "actor_type", "reviewer",
             "agent_name", "decision_model", "reason", "ground_truth", "gt_source",
             "gt_notes", "expected_action", "correct_binary", "duration_ms", "total_tokens",

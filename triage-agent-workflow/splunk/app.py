@@ -1982,20 +1982,31 @@ function renderAlerts(items){
   }
   for(const alert of visible){
     const row=document.createElement('tr'),sc=document.createElement('td');
-    text(sc,'span',`tag ${alert.status==='OPEN'?'open':'closed'}`,alert.status);row.append(sc);
-    const fc=document.createElement('td');
     const fs=alert.forward_status||'PENDING';
+    const isClosed=alert.status!=='OPEN';
+    const isInTriage=!isClosed && fs==='FORWARDED';
+    const dispStatus=isClosed?alert.status:(isInTriage?'IN_TRIAGE':'OPEN');
+    const stTag=text(sc,'span',`tag ${isClosed?'closed':(isInTriage?'tuned':'open')}`,dispStatus);
+    if(isInTriage){stTag.style.color='#93c5fd';stTag.style.borderColor='#3b82f6';}
+    row.append(sc);
+    const fc=document.createElement('td');
     text(fc,'span',`tag ${fs==='FORWARDED'?'enabled':(fs==='FAILED'?'disabled':'open')}`,fs);
     if(alert.triage_case_id){text(fc,'div','mono',alert.triage_case_id).style.marginTop='4px';}
     if(alert.forward_error){const e=text(fc,'div','',alert.forward_error);e.style.color='#fca5a5';e.style.fontSize='10.5px';e.style.maxWidth='220px';e.style.whiteSpace='normal';}
     row.append(fc);
     const ac=document.createElement('td');
-    if(alert.status!=='OPEN'){
-      text(ac,'span','tag closed',alert.decision||'CLOSED');
+    if(isClosed){
+      const doneBtn=text(ac,'button','button btn-sm',alert.decision||'Resolved');
+      doneBtn.disabled=true;doneBtn.style.opacity='0.45';doneBtn.style.cursor='not-allowed';
+      doneBtn.title='Closed by Triage Agent write-back';
+    }else if(isInTriage){
+      const waitBtn=text(ac,'button','button btn-sm','Waiting Triage…');
+      waitBtn.disabled=true;waitBtn.style.opacity='0.4';waitBtn.style.cursor='not-allowed';waitBtn.style.filter='blur(0.25px)';
+      waitBtn.title='Already forwarded — waiting for Triage Agent response & write-back';
     }else{
-      const fwdLabel=fs==='FORWARDED'?'Re-Forward':'Forward';
-      const btn=text(ac,'button',`button btn-sm ${fs==='FORWARDED'?'':'button-primary'}`,fwdLabel);
-      btn.title='Forward alert to Triage Agent and remove from Active Queue';
+      const fwdLabel=fs==='FAILED'?'Retry Forward':'Forward';
+      const btn=text(ac,'button','button btn-sm button-primary',fwdLabel);
+      btn.title='Forward alert to Triage Agent (locks button until Triage responds)';
       btn.addEventListener('click',()=>retryForward(alert.alert_id,btn,fwdLabel));
     }
     row.append(ac);
@@ -2258,14 +2269,22 @@ async function resetRuleTuning(name,btn){
 }
 
 async function retryForward(alertId,btn,origLabel='Forward'){
-  btn.disabled=true;btn.textContent='Sending…';
+  btn.disabled=true;
+  btn.textContent='Waiting Triage…';
+  btn.style.opacity='0.4';
+  btn.style.cursor='not-allowed';
+  btn.style.filter='blur(0.25px)';
   try{
     const res=await apiJson('/api/forward-alert/'+encodeURIComponent(alertId)+'?async_mode=true',{method:'POST'});
     const cid=res?.triage?.case_id||'queued';
-    feedback.textContent=`Forwarded alert ${alertId.slice(0,8)}… → ${cid}`;
+    feedback.textContent=`Forwarded alert ${alertId.slice(0,8)}… → ${cid} (awaiting Triage Agent response)`;
     feedback.className='feedback success';
     await loadDashboard();
-  }catch(err){feedback.textContent=`Forward failed: ${err.message}`;feedback.className='feedback error';btn.disabled=false;btn.textContent=origLabel;}
+  }catch(err){
+    feedback.textContent=`Forward failed: ${err.message}`;
+    feedback.className='feedback error';
+    btn.disabled=false;btn.textContent=origLabel;btn.style.opacity='';btn.style.cursor='';btn.style.filter='';
+  }
 }
 
 async function uploadDataset(){
@@ -3400,7 +3419,7 @@ def _normalize_alert(alert_id: str, rule_name: str, event: dict[str, Any], times
 
 
 @app.post("/api/forward-alert/{alert_id}", dependencies=[Depends(require_token)])
-async def forward_alert(alert_id: str, async_mode: bool = True):
+async def forward_alert(alert_id: str, async_mode: bool = True, force: bool = False):
     with _db() as connection:
         row = connection.execute(
             """SELECT a.*, e.event_time, e.event_json FROM alerts a
@@ -3409,6 +3428,13 @@ async def forward_alert(alert_id: str, async_mode: bool = True):
         ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="Alert not found")
+    if row["status"] != "OPEN" and not force:
+        raise HTTPException(status_code=409, detail=f"Alert is already {row['status']}")
+    if row["forward_status"] == "FORWARDED" and not force:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Alert is already in triage ({row['triage_case_id'] or 'pending response'})",
+        )
     try:
         result = await _forward_alert_to_triage(
             alert_id,
@@ -3430,7 +3456,7 @@ async def forward_alert(alert_id: str, async_mode: bool = True):
 
 
 @app.post("/api/forward-open-alerts", dependencies=[Depends(require_token)])
-async def forward_open_alerts(include_forwarded: bool = True):
+async def forward_open_alerts(include_forwarded: bool = False):
     summary = await _forward_pending_alerts(include_already_forwarded=include_forwarded)
     return {
         "status": "ok",

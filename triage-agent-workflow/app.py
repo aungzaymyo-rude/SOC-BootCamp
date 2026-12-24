@@ -128,6 +128,234 @@ TOOL_GATEWAY_URL = os.getenv("TOOL_GATEWAY_URL", "").strip().rstrip("/")
 TOOL_GATEWAY_READ_TOKEN = os.getenv("TOOL_GATEWAY_READ_TOKEN", "").strip()
 TOOL_GATEWAY_WRITE_TOKEN = os.getenv("TOOL_GATEWAY_WRITE_TOKEN", "").strip()
 TRIAGE_REVIEW_TOKEN = os.getenv("TRIAGE_REVIEW_TOKEN", "").strip()
+LANGFUSE_HOST = os.getenv("LANGFUSE_HOST", "").strip().rstrip("/")
+LANGFUSE_PUBLIC_KEY = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
+LANGFUSE_SECRET_KEY = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
+
+
+def _langfuse_enabled() -> bool:
+    return bool(LANGFUSE_HOST and LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY)
+
+
+def _langfuse_post_batch(batch: List[Dict[str, Any]]) -> None:
+    if not _langfuse_enabled() or not batch:
+        return
+
+    def _send() -> None:
+        try:
+            with httpx.Client(timeout=6.0, follow_redirects=False, trust_env=False) as client:
+                client.post(
+                    f"{LANGFUSE_HOST}/api/public/ingestion",
+                    auth=(LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY),
+                    headers={"Content-Type": "application/json"},
+                    json={"batch": batch},
+                )
+        except Exception:
+            pass
+
+    threading.Thread(target=_send, daemon=True).start()
+
+
+def _langfuse_probe() -> Optional[Dict[str, str]]:
+    if not _langfuse_enabled():
+        return None
+    try:
+        with httpx.Client(timeout=4.0, follow_redirects=False, trust_env=False) as client:
+            resp = client.get(f"{LANGFUSE_HOST}/api/public/health")
+        if resp.status_code == 200:
+            return {"status": "CONNECTED", "details": f"{LANGFUSE_HOST} (health OK; keys vaulted)"}
+        if resp.status_code in {301, 302, 401, 403}:
+            return {
+                "status": "DISCONNECTED",
+                "details": f"{LANGFUSE_HOST} returned HTTP {resp.status_code} (ensure port 3000 is set to Public)",
+            }
+        return {"status": "DISCONNECTED", "details": f"{LANGFUSE_HOST} returned HTTP {resp.status_code}"}
+    except httpx.HTTPError as exc:
+        return {"status": "DISCONNECTED", "details": f"{LANGFUSE_HOST} unreachable ({type(exc).__name__})"}
+
+
+def _langfuse_emit_case(
+    case: Dict[str, Any],
+    *,
+    llm_messages: Optional[List[Dict[str, Any]]] = None,
+    llm_raw_output: Optional[str] = None,
+) -> None:
+    if not _langfuse_enabled():
+        return
+    now_iso = datetime.now(timezone.utc).isoformat()
+    cid = str(case.get("case_id") or "")
+    if not cid:
+        return
+    sr = case.get("structured_result") or {}
+    cd = case.get("confidence_detail") or {}
+    dr = case.get("decision_recommendation") or {}
+    al = case.get("alert") or {}
+    det = al.get("details") or {}
+    pb_id = str(case.get("playbook_id") or "PB-000")
+    rule_name = str(case.get("rule_name") or "Alert")
+    sev = str(case.get("severity") or "MEDIUM").upper()
+    ds = str(case.get("datasource") or "generic")
+    model_used = str(case.get("model_used") or "").strip()
+    scale = str(cd.get("scale") or "SUSPICIOUS")
+    entity_user = str(det.get("host.name") or det.get("host") or det.get("sender") or "unknown")[:120]
+    session_id = str(det.get("scenario_id") or det.get("category") or ds)[:120]
+    tok = case.get("token_usage") or {}
+
+    batch: List[Dict[str, Any]] = [
+        {
+            "id": str(uuid.uuid4()),
+            "timestamp": now_iso,
+            "type": "trace-create",
+            "body": {
+                "id": cid,
+                "timestamp": case.get("started_at") or case.get("created_at") or now_iso,
+                "name": f"{pb_id}: {rule_name}"[:200],
+                "userId": entity_user,
+                "sessionId": session_id,
+                "tags": [
+                    pb_id,
+                    sev,
+                    ds,
+                    model_used if model_used else "deterministic_fallback",
+                    scale,
+                ],
+                "input": _compact_event_for_llm(al, max_str=300, max_list=5),
+                "output": {
+                    "verdict": sr.get("verdict"),
+                    "confidence": sr.get("confidence"),
+                    "band_id": cd.get("band_id"),
+                    "recommended_action": sr.get("recommended_action"),
+                    "primary_decision_action": dr.get("primary_action"),
+                },
+                "metadata": {
+                    "case_id": cid,
+                    "playbook_id": pb_id,
+                    "llm_used": bool(case.get("llm_used")),
+                    "model_used": model_used or "Deterministic (no LLM)",
+                    "duration_ms": case.get("duration_ms"),
+                    "steps_completed": f"{cd.get('steps_completed', 0)}/{cd.get('steps_total', 0)}",
+                    "triage_ablation": TRIAGE_ABLATION,
+                    "endpoint": OPENROUTER_BASE_URL,
+                },
+            },
+        }
+    ]
+
+    for idx, step in enumerate(case.get("trace") or []):
+        agent_name = str(step.get("agent") or f"step-{idx}")
+        st_time = step.get("started_at") or case.get("started_at") or now_iso
+        en_time = step.get("finished_at") or case.get("completed_at") or now_iso
+        st_status = str(step.get("status") or "ok")
+        level = "ERROR" if st_status in {"error", "failed"} else ("WARNING" if st_status.startswith("skipped") else "DEFAULT")
+        if agent_name.startswith("4."):
+            p_tok = int(tok.get("prompt_tokens") or 0)
+            c_tok = int(tok.get("completion_tokens") or 0)
+            t_tok = int(tok.get("total_tokens") or (p_tok + c_tok))
+            batch.append({
+                "id": str(uuid.uuid4()),
+                "timestamp": now_iso,
+                "type": "generation-create",
+                "body": {
+                    "id": f"{cid}-gen",
+                    "traceId": cid,
+                    "name": agent_name,
+                    "startTime": st_time,
+                    "endTime": en_time,
+                    "model": model_used or "deterministic_fallback",
+                    "modelParameters": {
+                        "temperature": 0.2,
+                        "max_tokens": 420 if CUSTOM_LLM_ENDPOINT else None,
+                        "stream": bool(CUSTOM_LLM_ENDPOINT),
+                    },
+                    "input": llm_messages if llm_messages else step.get("input"),
+                    "output": llm_raw_output if llm_raw_output is not None else sr,
+                    "usage": {
+                        "input": p_tok,
+                        "output": c_tok,
+                        "total": t_tok,
+                        "unit": "TOKENS",
+                    },
+                    "level": level,
+                    "statusMessage": str(step.get("process") or "")[:300],
+                    "metadata": {
+                        "duration_ms": step.get("duration_ms"),
+                        "usage_estimated": bool(tok.get("estimated")),
+                        "attempts": (step.get("output") or {}).get("attempts", []),
+                    },
+                },
+            })
+        else:
+            batch.append({
+                "id": str(uuid.uuid4()),
+                "timestamp": now_iso,
+                "type": "span-create",
+                "body": {
+                    "id": f"{cid}-span-{idx}",
+                    "traceId": cid,
+                    "name": agent_name,
+                    "startTime": st_time,
+                    "endTime": en_time,
+                    "input": _compact_event_for_llm(step.get("input") or {}, max_str=240, max_list=4),
+                    "output": _compact_event_for_llm(step.get("output") or {}, max_str=240, max_list=4),
+                    "level": level,
+                    "statusMessage": str(step.get("process") or "")[:300],
+                    "metadata": {"status": st_status, "duration_ms": step.get("duration_ms")},
+                },
+            })
+
+    # Attach calibration & completion scores
+    if cd.get("confidence") is not None:
+        batch.append({
+            "id": str(uuid.uuid4()),
+            "timestamp": now_iso,
+            "type": "score-create",
+            "body": {
+                "id": f"{cid}-score-conf",
+                "traceId": cid,
+                "name": "ai_confidence",
+                "value": float(cd.get("confidence") or 0) / 100.0,
+                "comment": f"{scale} {cd.get('band_id', '')} ({cd.get('confidence')}%, raw={cd.get('raw_confidence')}%, capped={cd.get('capped')})",
+            },
+        })
+    steps_tot = int(cd.get("steps_total") or 0)
+    if steps_tot > 0:
+        batch.append({
+            "id": str(uuid.uuid4()),
+            "timestamp": now_iso,
+            "type": "score-create",
+            "body": {
+                "id": f"{cid}-score-steps",
+                "traceId": cid,
+                "name": "playbook_step_completion",
+                "value": round(int(cd.get("steps_completed") or 0) / steps_tot, 4),
+                "comment": f"STEPS_COMPLETED: {cd.get('steps_completed', 0)}/{steps_tot}",
+            },
+        })
+
+    _langfuse_post_batch(batch)
+
+
+def _langfuse_emit_review(case: Dict[str, Any], decision: str, is_override: bool, reviewer: str, reason: str) -> None:
+    if not _langfuse_enabled():
+        return
+    cid = str(case.get("case_id") or "")
+    if not cid:
+        return
+    now_iso = datetime.now(timezone.utc).isoformat()
+    _langfuse_post_batch([
+        {
+            "id": str(uuid.uuid4()),
+            "timestamp": now_iso,
+            "type": "score-create",
+            "body": {
+                "id": f"{cid}-score-hitl",
+                "traceId": cid,
+                "name": "human_agreement",
+                "value": 0.0 if is_override else 1.0,
+                "comment": f"{decision} by {reviewer}: {reason[:240]}",
+            },
+        }
+    ])
 PHISHTOOL_POLL_TIMEOUT_SECONDS = max(
     1, min(300, int(os.getenv("PHISHTOOL_POLL_TIMEOUT_SECONDS", "180")))
 )
@@ -1705,7 +1933,11 @@ def _record_model_failure(
         entry = MODEL_HEALTH.get(model_id, {})
         consecutive = int(entry.get("consecutive_failures", 0)) + 1
         multiplier = min(5.0, float(2 ** min(consecutive - 1, 2)))
-        cooldown = min(300.0, base_cooldown * multiplier)
+        # Never put a single local/remote Ollama model into multi-minute cooldown (no sibling pool to fail over to)
+        if CUSTOM_LLM_ENDPOINT and len(CANDIDATE_MODELS) <= 1:
+            cooldown = 0.0
+        else:
+            cooldown = min(300.0, base_cooldown * multiplier)
         entry.update(
             {
                 "cooldown_until": now_mono + cooldown,
@@ -3182,6 +3414,16 @@ async def health(refresh_models: bool = False):
                 if ioc_probe is not None
                 else []
             ),
+            *(
+                [{
+                    "id": "langfuse",
+                    "name": "Langfuse Observability",
+                    "status": lf_probe["status"],
+                    "details": lf_probe["details"],
+                }]
+                if (lf_probe := _langfuse_probe()) is not None
+                else []
+            ),
         ],
         "gateway_mode": bool(TOOL_GATEWAY_URL),
         "queue": queue_counts,
@@ -3795,11 +4037,116 @@ def get_clustered_incidents(window_minutes: int = 60, _: None = Depends(require_
     }
 
 
+def _extract_corr_entities(c: Dict[str, Any]) -> Dict[str, str]:
+    d = (c.get("alert") or {}).get("details") or {}
+    host = str(d.get("host.name") or (d.get("host") if isinstance(d.get("host"), str) else (d.get("host") or {}).get("name")) or d.get("Hostname") or d.get("Computer") or "").strip().lower()
+    user = str(d.get("user.name") or d.get("User") or d.get("SubjectUserName") or d.get("TargetUserName") or d.get("username") or "").strip().lower()
+    sender = str(d.get("sender") or d.get("from") or "").strip().lower()
+    ip = str(d.get("source.ip") or d.get("src_ip") or d.get("SourceIp") or d.get("sourceIPAddress") or d.get("client_ip") or "").strip().lower()
+    return {k: v for k, v in (("host", host), ("user", user), ("sender", sender), ("ip", ip)) if v and v not in {"-", "unknown", "none"}}
+
+
+@app.get("/cases/{case_id}/correlation")
+def get_case_correlation(case_id: str, window_minutes: int = 1440, _: None = Depends(require_review_token)):
+    with CASES_LOCK:
+        target = CASES_DB.get(case_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="Case not found")
+        cases = list(CASES_DB.values())
+
+    incidents = cluster_cases_to_incidents(cases, window_minutes=max(1, min(10080, window_minutes)))
+    matched_incident = None
+    for inc in incidents:
+        if case_id in (inc.get("case_ids") or []):
+            matched_incident = inc
+            break
+
+    target_ents = _extract_corr_entities(target)
+    target_rule = str(target.get("rule_name") or "").strip()
+    related_alerts: List[Dict[str, Any]] = []
+    inc_case_set = set((matched_incident or {}).get("case_ids") or [])
+    for other in cases:
+        oid = other.get("case_id")
+        if not oid or oid == case_id:
+            continue
+        o_ents = _extract_corr_entities(other)
+        reasons: List[str] = []
+        for k, v in target_ents.items():
+            if o_ents.get(k) == v:
+                reasons.append(f"{k}: {v}")
+        if target_rule and str(other.get("rule_name") or "").strip() == target_rule:
+            reasons.append("same rule")
+        if oid in inc_case_set and not reasons:
+            reasons.append("incident cluster")
+        if reasons:
+            sr = other.get("structured_result") or {}
+            related_alerts.append({
+                "case_id": oid,
+                "rule_name": other.get("rule_name") or "",
+                "playbook_id": other.get("playbook_id") or "",
+                "severity": other.get("severity") or "MEDIUM",
+                "pipeline_status": other.get("pipeline_status") or "",
+                "hitl_status": other.get("hitl_status") or "",
+                "verdict": sr.get("verdict") or "",
+                "confidence": sr.get("confidence"),
+                "created_at": other.get("created_at") or "",
+                "in_incident": oid in inc_case_set,
+                "match_reasons": reasons,
+            })
+    related_alerts.sort(key=lambda x: (0 if x["in_incident"] else 1, -len(x["match_reasons"]), x.get("created_at") or ""), reverse=False)
+
+    siem_ctx = target.get("siem_context") or {}
+    pb_ctx = target.get("playbook_context") or {}
+    pb_corrs: List[Dict[str, Any]] = []
+    corr_keys = [
+        ("process_tree", "Process Tree Correlation", "siem.process_tree"),
+        ("logons", "Logon & Auth Correlation", "siem.logon_history"),
+        ("host_timeline", "Host Activity Timeline", "siem.host_timeline"),
+        ("email_correlation", "Endpoint ↔ Email Correlation", "siem.correlate_email"),
+        ("campaign_correlation", "Phishing Campaign Correlation", "mail.search_similar_campaign"),
+        ("agentic_tempo", "Agentic Tempo & Multi-Tactic Burst", "siem.analyze_agentic_tempo"),
+        ("prevalence", "Fleet Prevalence Baseline", "siem.event_prevalence"),
+        ("command_analysis", "Command & Payload Analysis", "siem.analyze_command"),
+    ]
+    for key, title, tool_id in corr_keys:
+        val = pb_ctx.get(key)
+        if isinstance(val, dict) and val.get("status") not in {None, "not_in_playbook"} and not str(val.get("status", "")).startswith("skipped_"):
+            pb_corrs.append({"key": key, "title": title, "tool": tool_id, "data": val})
+
+    pb_id = target.get("playbook_id") or "PB-000"
+    return {
+        "case_id": case_id,
+        "playbook_id": pb_id,
+        "entities": target_ents,
+        "attribution": {
+            "log_correlation_owner": f"Triage Agent ({pb_id}) via Tool Vault Gateway (Stage 2.1 SIEM History + Stage 2.2 Playbook Correlation Tools)",
+            "alert_correlation_owner": "VaultSOC Incident Correlation Engine (N6 — Entity & Temporal Cross-Alert Clustering)",
+        },
+        "incident": matched_incident,
+        "related_alerts": related_alerts[:40],
+        "correlated_logs": {
+            "status": siem_ctx.get("status") or "unknown",
+            "query": siem_ctx.get("query") or {},
+            "total_matches": siem_ctx.get("total_matches", len(siem_ctx.get("events") or [])),
+            "events": (siem_ctx.get("events") or [])[:50],
+        },
+        "playbook_correlations": pb_corrs,
+    }
+
+
 @app.get("/api/research/metrics")
-def get_research_metrics(source: str = "all", _: None = Depends(require_review_token)):
+def get_research_metrics(
+    source: str = "all",
+    engine: str = "llm_only",
+    _: None = Depends(require_review_token),
+):
     with CASES_LOCK:
         cases = [_ensure_decision_provenance(_ensure_decision_rec(x)) for x in CASES_DB.values()]
-    return RESEARCH_MONITOR.compute_metrics(cases, source_filter=None if source == "all" else source)
+    return RESEARCH_MONITOR.compute_metrics(
+        cases,
+        source_filter=None if source == "all" else source,
+        engine_filter=engine,
+    )
 
 
 @app.post("/api/research/ground-truth", dependencies=[Depends(require_review_token)])
@@ -3883,25 +4230,33 @@ def save_research_snapshot(payload: SnapshotPayload):
 
 
 @app.get("/api/research/export.csv")
-def export_research_csv(source: str = "all", _: None = Depends(require_review_token)):
+def export_research_csv(source: str = "all", engine: str = "llm_only", _: None = Depends(require_review_token)):
     with CASES_LOCK:
         cases = [_ensure_decision_provenance(_ensure_decision_rec(x)) for x in CASES_DB.values()]
-    csv_text = RESEARCH_MONITOR.export_csv(cases, source_filter=None if source == "all" else source)
+    csv_text = RESEARCH_MONITOR.export_csv(
+        cases,
+        source_filter=None if source == "all" else source,
+        engine_filter=engine,
+    )
     return PlainTextResponse(
         csv_text,
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="vaultsoc_research_cases.csv"'},
+        headers={"Content-Disposition": f'attachment; filename="vaultsoc_research_{engine}.csv"'},
     )
 
 
 @app.get("/api/research/export.json")
-def export_research_json(source: str = "all", _: None = Depends(require_review_token)):
+def export_research_json(source: str = "all", engine: str = "llm_only", _: None = Depends(require_review_token)):
     with CASES_LOCK:
         cases = [_ensure_decision_provenance(_ensure_decision_rec(x)) for x in CASES_DB.values()]
-    metrics = RESEARCH_MONITOR.compute_metrics(cases, source_filter=None if source == "all" else source)
+    metrics = RESEARCH_MONITOR.compute_metrics(
+        cases,
+        source_filter=None if source == "all" else source,
+        engine_filter=engine,
+    )
     return JSONResponse(
         metrics,
-        headers={"Content-Disposition": 'attachment; filename="vaultsoc_research_metrics.json"'},
+        headers={"Content-Disposition": f'attachment; filename="vaultsoc_research_{engine}.json"'},
     )
 
 
@@ -4338,6 +4693,16 @@ def _review_case_locked(case_id: str, payload: HumanDecisionPayload):
         case["human_review"]["memory_verified"] = verified
         case["human_review"]["is_override"] = is_override
         case["human_review"]["decision_learning"] = DECISION_AGENT.maybe_retrain()
+    except Exception:
+        pass
+    try:
+        _langfuse_emit_review(
+            case,
+            decision=payload.decision,
+            is_override=bool(case.get("human_review", {}).get("is_override")),
+            reviewer=payload.reviewer,
+            reason=str(case.get("human_review", {}).get("reason") or ""),
+        )
     except Exception:
         pass
     case["writeback"] = perform_splunk_writeback(case, payload)
@@ -4798,6 +5163,8 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
     winning_model: Optional[str] = None
     token_usage: Dict[str, Any] = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "estimated": False}
     attempts: List[Dict[str, Any]] = []
+    last_llm_messages: Optional[List[Dict[str, Any]]] = None
+    last_llm_raw_output: Optional[str] = None
 
     if LLM_CONFIGURED:
         _upsert_trace_step(
@@ -4883,6 +5250,7 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ]
+                    last_llm_messages = llm_messages
                     cached_body = _llm_replay_get(model_name, llm_messages)
                     if cached_body is not None:
                         class _CachedResp:
@@ -4898,10 +5266,21 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
                         }
                         if CUSTOM_LLM_ENDPOINT:
                             chat_payload["max_tokens"] = 420
-                            chat_payload["response_format"] = {"type": "json_object"}
                             chat_payload["stream"] = True
-                            chat_payload["stream_options"] = {"include_usage": True}
-                            # Stream SSE tokens so reverse proxies / Codespaces tunnels (100s idle limit) never 504
+                            # Stream SSE tokens so reverse proxies / Codespaces tunnels (100s idle limit) never 504.
+                            # Omit response_format/GBNF grammar because Ollama 0.40.x CPU runners can deadlock on it;
+                            # extract_json_block() parses strict JSON cleanly from the model response.
+                            est_prompt_tok = max(1, (len(system_prompt) + len(user_prompt)) // 4)
+                            with CASES_LOCK:
+                                if case_id in CASES_DB:
+                                    CASES_DB[case_id]["live_llm"] = {
+                                        "model": model_name,
+                                        "phase": "prefill",
+                                        "prompt_est_tokens": est_prompt_tok,
+                                        "streamed_chunks": 0,
+                                        "preview": "",
+                                        "started_at": datetime.now(timezone.utc).isoformat(),
+                                    }
                             async with client.stream(
                                 "POST",
                                 f"{OPENROUTER_BASE_URL}/chat/completions",
@@ -4947,12 +5326,27 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
                                                 piece = delta.get("content")
                                                 if isinstance(piece, str):
                                                     chunks.append(piece)
+                                                    if len(chunks) == 1 or len(chunks) % 4 == 0:
+                                                        with CASES_LOCK:
+                                                            if case_id in CASES_DB and isinstance(CASES_DB[case_id].get("live_llm"), dict):
+                                                                CASES_DB[case_id]["live_llm"]["phase"] = "streaming"
+                                                                CASES_DB[case_id]["live_llm"]["streamed_chunks"] = len(chunks)
+                                                                CASES_DB[case_id]["live_llm"]["preview"] = "".join(chunks)[-650:]
+                                    full_stream_txt = "".join(chunks)
+                                    if not stream_usage:
+                                        est_comp_tok = max(1, len(full_stream_txt) // 4) if full_stream_txt else 0
+                                        stream_usage = {
+                                            "prompt_tokens": est_prompt_tok,
+                                            "completion_tokens": est_comp_tok,
+                                            "total_tokens": est_prompt_tok + est_comp_tok,
+                                            "estimated": True,
+                                        }
                                     assembled_body: Dict[str, Any] = (
                                         {"error": stream_error}
                                         if stream_error is not None
                                         else {
                                             "model": model_name,
-                                            "choices": [{"message": {"role": "assistant", "content": "".join(chunks)}}],
+                                            "choices": [{"message": {"role": "assistant", "content": full_stream_txt}}],
                                             "usage": stream_usage,
                                         }
                                     )
@@ -4962,12 +5356,30 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
                                         def json(self):
                                             return assembled_body
                                     resp = _StreamResp()
+                            with CASES_LOCK:
+                                if case_id in CASES_DB:
+                                    CASES_DB[case_id].pop("live_llm", None)
                         else:
-                            resp = await client.post(
-                                f"{OPENROUTER_BASE_URL}/chat/completions",
-                                headers=request_headers,
-                                json=chat_payload,
-                            )
+                            with CASES_LOCK:
+                                if case_id in CASES_DB:
+                                    CASES_DB[case_id]["live_llm"] = {
+                                        "model": model_name,
+                                        "phase": "prefill",
+                                        "prompt_est_tokens": max(1, (len(system_prompt) + len(user_prompt)) // 4),
+                                        "streamed_chunks": 0,
+                                        "preview": "",
+                                        "started_at": datetime.now(timezone.utc).isoformat(),
+                                    }
+                            try:
+                                resp = await client.post(
+                                    f"{OPENROUTER_BASE_URL}/chat/completions",
+                                    headers=request_headers,
+                                    json=chat_payload,
+                                )
+                            finally:
+                                with CASES_LOCK:
+                                    if case_id in CASES_DB:
+                                        CASES_DB[case_id].pop("live_llm", None)
                     elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
                     if resp.status_code == 200:
                         try:
@@ -5014,13 +5426,14 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
                             })
                             winning_model = model_name
                             llm_used = True
+                            last_llm_raw_output = msg
                             raw_usage = body.get("usage") if isinstance(body, dict) and isinstance(body.get("usage"), dict) else {}
                             if raw_usage.get("prompt_tokens") or raw_usage.get("completion_tokens"):
                                 p_tok = int(raw_usage.get("prompt_tokens") or 0)
                                 c_tok = int(raw_usage.get("completion_tokens") or 0)
                                 token_usage = {"prompt_tokens": p_tok, "completion_tokens": c_tok, "total_tokens": int(raw_usage.get("total_tokens") or (p_tok + c_tok)), "estimated": False}
                             else:
-                                p_tok = max(1, len(schema_prompt) // 4)
+                                p_tok = max(1, (len(system_prompt) + len(user_prompt)) // 4)
                                 c_tok = max(1, len(msg) // 4)
                                 token_usage = {"prompt_tokens": p_tok, "completion_tokens": c_tok, "total_tokens": p_tok + c_tok, "estimated": True}
                             rt = parsed.get("rule_tuning") if isinstance(parsed.get("rule_tuning"), dict) else {}
@@ -5050,13 +5463,14 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
                             })
                             winning_model = model_name
                             llm_used = True
+                            last_llm_raw_output = msg
                             raw_usage = body.get("usage") if isinstance(body, dict) and isinstance(body.get("usage"), dict) else {}
                             if raw_usage.get("prompt_tokens") or raw_usage.get("completion_tokens"):
                                 p_tok = int(raw_usage.get("prompt_tokens") or 0)
                                 c_tok = int(raw_usage.get("completion_tokens") or 0)
                                 token_usage = {"prompt_tokens": p_tok, "completion_tokens": c_tok, "total_tokens": int(raw_usage.get("total_tokens") or (p_tok + c_tok)), "estimated": False}
                             else:
-                                p_tok = max(1, len(schema_prompt) // 4)
+                                p_tok = max(1, (len(system_prompt) + len(user_prompt)) // 4)
                                 c_tok = max(1, len(msg) // 4)
                                 token_usage = {"prompt_tokens": p_tok, "completion_tokens": c_tok, "total_tokens": p_tok + c_tok, "estimated": True}
                             structured_result = {**fallback_struct, "llm_raw_notes": msg}
@@ -5264,6 +5678,10 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
             }
         )
         MEMORY_STORE.save_case(case)
+        try:
+            _langfuse_emit_case(case, llm_messages=last_llm_messages, llm_raw_output=last_llm_raw_output)
+        except Exception:
+            pass
         # Auto-capture embedded dataset ground-truth label (if present) for research evaluation
         try:
             ds_gt = infer_dataset_ground_truth(case)
@@ -5278,49 +5696,60 @@ async def _run_triage_pipeline(case_id: str) -> Dict[str, Any]:
         except Exception:
             pass
         # Opt-in severity-based Auto-React (default OFF; tagged auto-closed so M2 stays clean)
+        # Research integrity gate: NEVER auto-react on deterministic rule fallback (llm_used must be True)
         if AUTO_REACT_MODE == "on" and case.get("hitl_status") == "PENDING_HUMAN_REVIEW":
-            try:
-                cd_cur = case.get("confidence_detail") or {}
-                dr_cur = case.get("decision_recommendation") or {}
-                scale = str(cd_cur.get("scale") or "").upper()
-                inds = cd_cur.get("malicious_indicators") or []
-                spoof = bool(cd_cur.get("spoofed_ticket_flag"))
-                sev = str(case.get("severity") or "MEDIUM").upper()
-                sev_key = "HIGH" if sev == "CRITICAL" else sev
-                chosen: Optional[str] = None
-                if not spoof and sev_key in AUTO_REACT_SEVERITIES:
-                    if scale == "SUSPICIOUS" or inds:
-                        chosen = "escalated_override"
-                    elif scale == "BENIGN":
-                        if CONFORMAL_GATE_ENABLED:
-                            cg = RESEARCH_MONITOR.compute_conformal_gate(list(CASES_DB.values()))
-                            if cg.get("overall", {}).get("safe_to_auto_close"):
-                                chosen = "approved_verdict_only"
-                        else:
-                            chosen = "approved_verdict_only"
-                if chosen:
-                    dr_mode_cur = str(dr_cur.get("mode") or "cold_start_prior")
-                    model_cur = str(case.get("model_used") or "").strip() or "Deterministic (no LLM)"
-                    reason_text = f"auto-closed by Auto-React (severity={sev})."
-                    auto_payload = HumanDecisionPayload(
-                        reviewer="VaultSOC Auto-React",
-                        actor_type="auto_react",
-                        agent_name=f"VaultSOC Auto-React ({sev}) · DecisionAgent ({dr_mode_cur})",
-                        model_name=model_cur,
-                        decision=chosen,  # type: ignore[arg-type]
-                        analyst_notes=reason_text,
-                        decision_reason=reason_text,
-                    )
-                    case = _review_case_locked(case_id, auto_payload)
-            except Exception as exc:
+            if not case.get("llm_used") or not case.get("model_used"):
                 case.setdefault("trace", []).append({
                     "agent": "6.0 Auto-React Guard",
                     "status": "skipped",
-                    "input": {"mode": AUTO_REACT_MODE},
-                    "process": f"Auto-React held case for HITL review: {str(exc)[:180]}",
+                    "input": {"mode": AUTO_REACT_MODE, "llm_used": False},
+                    "process": "Auto-React blocked: LLM did not run (deterministic fallback only). Held for human review so rule fallbacks are never counted as AI auto-decisions.",
                     "output": {},
                 })
                 MEMORY_STORE.save_case(case)
+            else:
+                try:
+                    cd_cur = case.get("confidence_detail") or {}
+                    dr_cur = case.get("decision_recommendation") or {}
+                    scale = str(cd_cur.get("scale") or "").upper()
+                    inds = cd_cur.get("malicious_indicators") or []
+                    spoof = bool(cd_cur.get("spoofed_ticket_flag"))
+                    sev = str(case.get("severity") or "MEDIUM").upper()
+                    sev_key = "HIGH" if sev == "CRITICAL" else sev
+                    chosen: Optional[str] = None
+                    if not spoof and sev_key in AUTO_REACT_SEVERITIES:
+                        if scale == "SUSPICIOUS" or inds:
+                            chosen = "escalated_override"
+                        elif scale == "BENIGN":
+                            if CONFORMAL_GATE_ENABLED:
+                                cg = RESEARCH_MONITOR.compute_conformal_gate(list(CASES_DB.values()))
+                                if cg.get("overall", {}).get("safe_to_auto_close"):
+                                    chosen = "approved_verdict_only"
+                            else:
+                                chosen = "approved_verdict_only"
+                    if chosen:
+                        dr_mode_cur = str(dr_cur.get("mode") or "cold_start_prior")
+                        model_cur = str(case.get("model_used") or "").strip()
+                        reason_text = f"auto-closed by Auto-React (severity={sev}, model={model_cur})."
+                        auto_payload = HumanDecisionPayload(
+                            reviewer="VaultSOC Auto-React",
+                            actor_type="auto_react",
+                            agent_name=f"VaultSOC Auto-React ({sev}) · DecisionAgent ({dr_mode_cur})",
+                            model_name=model_cur,
+                            decision=chosen,  # type: ignore[arg-type]
+                            analyst_notes=reason_text,
+                            decision_reason=reason_text,
+                        )
+                        case = _review_case_locked(case_id, auto_payload)
+                except Exception as exc:
+                    case.setdefault("trace", []).append({
+                        "agent": "6.0 Auto-React Guard",
+                        "status": "skipped",
+                        "input": {"mode": AUTO_REACT_MODE},
+                        "process": f"Auto-React held case for HITL review: {str(exc)[:180]}",
+                        "output": {},
+                    })
+                    MEMORY_STORE.save_case(case)
         return case
 
 
@@ -6385,6 +6814,11 @@ def hitl_console():
       </div>
 
       <div class="filter-bar" style="margin-bottom:12px;">
+        <select id="resEngineFilter" class="ctrl" onchange="loadResearch()" title="Keep Agentic LLM metrics strictly separated from rule-based deterministic fallbacks">
+          <option value="llm_only" selected>Engine: LLM Agentic Only (Fair)</option>
+          <option value="fallback_only">Engine: Deterministic Fallback Only (Rule Baseline)</option>
+          <option value="all">Engine: All (LLM + Fallback Combined)</option>
+        </select>
         <select id="resSourceFilter" class="ctrl" onchange="loadResearch()">
           <option value="all">Ground Truth: All Sources</option>
           <option value="dataset_label">Dataset Labels Only (Gold)</option>
@@ -6808,8 +7242,33 @@ def hitl_console():
     switchView("workbench");
   }
 
+  const correlationCache = {};
+  async function loadCaseCorrelation(caseId, force = false) {
+    if (!caseId) return;
+    if (!force && correlationCache[caseId] && correlationCache[caseId]._loaded) return;
+    correlationCache[caseId] = { _loading: true };
+    try {
+      const res = await fetch(`/cases/${encodeURIComponent(caseId)}/correlation`, { headers: reviewAuthHeaders() });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        correlationCache[caseId] = { ...data, _loaded: true };
+      } else {
+        correlationCache[caseId] = { _error: data.detail || `HTTP ${res.status}`, _loaded: true };
+      }
+    } catch (e) {
+      correlationCache[caseId] = { _error: e.message, _loaded: true };
+    }
+    if (selectedCaseId === caseId && wbSubTab === "correlation") {
+      const found = casesCache.find(c => c.case_id === caseId);
+      if (found) renderWbCenter(found);
+    }
+  }
+
   function setWbSubTab(tab) {
     wbSubTab = tab;
+    if (tab === "correlation" && selectedCaseId) {
+      loadCaseCorrelation(selectedCaseId, true);
+    }
     const found = casesCache.find(c => c.case_id === selectedCaseId);
     if (found) renderWbCenter(found);
   }
@@ -7066,6 +7525,12 @@ def hitl_console():
     }
   }
 
+  const wbOpenDetails = new Set();
+  function toggleWbDetail(key, isOpen) {
+    if (isOpen) wbOpenDetails.add(key);
+    else wbOpenDetails.delete(key);
+  }
+
   function caseSignature(c) {
     if (!c) return "";
     const ts = (c.trace || []).map(s => `${s.agent}:${s.status}:${s.process}`).join("|");
@@ -7108,6 +7573,9 @@ def hitl_console():
           if (sig !== lastWbSig) {
             lastWbSig = sig;
             renderWorkbench(found);
+          } else if (isActiveCase(found)) {
+            // Update Companion's elapsed timer & live LLM token stream without re-rendering #wbCenter
+            renderCompanion(found);
           }
         }
       }
@@ -7330,10 +7798,11 @@ def hitl_console():
       ["2. Parse", f("2. ")?.status],
       ["3. SIEM", f("2.1")?.status],
     ];
-    if (["PB-002","PB-004","PB-005","PB-006","PB-007","PB-008","PB-009","PB-010"].includes(pbId)) {
+    if (["PB-002","PB-004","PB-005","PB-006","PB-007","PB-008","PB-009","PB-010","PB-011","PB-012"].includes(pbId)) {
       const pbStep = f("2.2");
       const toolLabels = [
         ["command_analysis", "CMD"],
+        ["agentic_tempo", "Tempo"],
         ["process_tree", "Proc Tree"],
         ["prevalence", "Prevalence"],
         ["correlated_emails", "Email Corr"],
@@ -7398,22 +7867,302 @@ def hitl_console():
         <div style="padding:10px 14px;border-top:1px solid var(--border);background:#171717;font-size:12px;color:var(--muted);">
           <strong>SIEM write-back: ${escapeHtml(wbStatus)}</strong> — ${escapeHtml(wbMsg)}
         </div>`;
+    } else if (wbSubTab === "evidence") {
+      const det = c.alert?.details || {};
+      const cd = c.confidence_detail || sr?.confidence_detail || {};
+      const pb = c.playbook_context || {};
+      const cmdA = pb.command_analysis || null;
+      const vt = c.vt_context || null;
+      const ci = c.custom_ioc_context || null;
+      const cs = c.custom_ioc_stored || null;
+      const pt = c.phishtool_context?.report || null;
+      const tempo = pb.agentic_tempo || null;
+      const prev = pb.prevalence || null;
+
+      // 1. Build unified IOC & Artifact table from alert + VT + Custom IOC + PhishTool + Decoded payloads
+      const iocRows = [];
+      const seenIocs = new Set();
+      const addIoc = (type, value, source, verdict, tone = "") => {
+        const v = String(value || "").trim();
+        if (!v || v === "-" || v === "—") return;
+        const key = `${type}:${v.toLowerCase()}`;
+        if (seenIocs.has(key)) return;
+        seenIocs.add(key);
+        iocRows.push({ type, value: v, source, verdict: verdict || "Observed", tone });
+      };
+
+      for (const l of (vt?.lookups || [])) {
+        const v = String(l.verdict || "UNKNOWN").toUpperCase();
+        const stats = (l.malicious != null || l.suspicious != null) ? `${l.malicious ?? 0} mal / ${l.suspicious ?? 0} susp` : "";
+        addIoc((l.type || "IOC").toUpperCase(), l.indicator || l.value, "VirusTotal (3.1)", `VT: ${v}${stats ? ` (${stats})` : ""}`, v === "MALICIOUS" ? "red" : (v === "SUSPICIOUS" ? "amber" : "green"));
+      }
+      for (const h of (ci?.hits || [])) {
+        const tier = h.trust_tier || (h.verified ? "VERIFIED" : "PROVISIONAL");
+        addIoc((h.ioc_type || "IOC").toUpperCase(), h.value, "Custom IOC DB (3.05)", `${h.verdict || "MATCH"} · ${tier}`, tier === "VERIFIED" ? "red" : "amber");
+      }
+      for (const st of (cs?.stored || [])) {
+        addIoc((st.ioc_type || "IOC").toUpperCase(), st.value, "Auto-Stored IOC (5.1)", `STORED (${st.verdict || "SUSPICIOUS"} · PROVISIONAL)`, "amber");
+      }
+      if (det["host.name"] || det.host || det.Hostname || det.Computer) {
+        addIoc("HOST", det["host.name"] || (typeof det.host === "string" ? det.host : det.host?.name) || det.Hostname || det.Computer, "SIEM Alert", pb.asset_context?.criticality ? `CMDB: ${pb.asset_context.criticality}` : "Target Host");
+      }
+      if (det["user.name"] || det.User || det.SubjectUserName || det.TargetUserName || det.username) {
+        addIoc("USER", det["user.name"] || det.User || det.SubjectUserName || det.TargetUserName || det.username, "SIEM Alert", pb.user_context?.privileged ? "IdP: PRIVILEGED" : "Account");
+      }
+      if (det["process.name"] || det.Image || det.ProcessName) {
+        const signed = pb.signed_allowlist?.trusted ? "Signed Trusted OS" : (cmdA?.risk_score >= 60 ? `CMD Risk ${cmdA.risk_score}/100` : "Process");
+        addIoc("PROCESS", det["process.name"] || det.Image || det.ProcessName, "SIEM Alert", signed, cmdA?.risk_score >= 60 ? "red" : (pb.signed_allowlist?.trusted ? "green" : ""));
+      }
+      if (det["process.parent.name"] || det.ParentImage) {
+        addIoc("PARENT_PROC", det["process.parent.name"] || det.ParentImage, "SIEM Alert", "Parent Process");
+      }
+      if (det.sender || det.from) {
+        addIoc("EMAIL", det.sender || det.from, "SIEM Alert", pt?.risk?.score >= 60 ? `PhishTool Risk ${pt.risk.score}` : "Sender", pt?.risk?.score >= 60 ? "red" : "");
+      }
+      if (det["source.ip"] || det.src_ip || det.SourceIp || det.sourceIPAddress) {
+        addIoc("SRC_IP", det["source.ip"] || det.src_ip || det.SourceIp || det.sourceIPAddress, "SIEM Alert", "Source IP");
+      }
+      if (det["destination.ip"] || det.dst_ip || det.DestinationIp) {
+        addIoc("DST_IP", det["destination.ip"] || det.dst_ip || det.DestinationIp, "SIEM Alert", "Destination IP");
+      }
+      if (cd.trusted_ticket_id) {
+        addIoc("TICKET", cd.trusted_ticket_id, "Trusted ITSM (N2)", "VERIFIED SECURITY TICKET", "red");
+      }
+      for (const sp of (cd.spoofed_ticket_ids || [])) {
+        addIoc("TICKET", sp, "Untrusted Telemetry", "SPOOFED / TAINTED (Ignored by N2)", "red");
+      }
+      for (const u of (cmdA?.extracted_urls || [])) addIoc("URL", u, "Decoded Command", "Extracted Payload URL", "amber");
+      for (const ip of (cmdA?.extracted_ips || [])) addIoc("IP", ip, "Decoded Command", "Extracted Payload IP", "amber");
+
+      const iocTableHtml = iocRows.length ? `
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Type</th><th>Indicator / Artifact</th><th>Source</th><th>Reputation / Context</th></tr></thead>
+            <tbody>${iocRows.map(r => {
+              const chipStyle = r.tone === "red" ? "background:#450a0a;color:#fca5a5;border-color:#dc2626;" : (r.tone === "amber" ? "background:#451a03;color:#fde68a;border-color:#d97706;" : (r.tone === "green" ? "background:#052e16;color:#86efac;border-color:#16a34a;" : ""));
+              return `<tr>
+                <td><span class="status-chip mono" style="font-size:10.5px;">${escapeHtml(r.type)}</span></td>
+                <td class="mono" style="word-break:break-all;font-size:11.5px;">${escapeHtml(r.value)}</td>
+                <td class="muted" style="font-size:11.5px;">${escapeHtml(r.source)}</td>
+                <td><span class="status-chip" style="font-size:10.5px;${chipStyle}">${escapeHtml(r.verdict)}</span></td>
+              </tr>`;
+            }).join("")}</tbody>
+          </table>
+        </div>` : '<div class="muted" style="font-size:12px;">No structured indicators extracted yet.</div>';
+
+      // 2. Command line & decoded payload forensics
+      const rawCmd = det["process.command_line"] || det.CommandLine || det.ProcessCommandLine || det.proctitle || "";
+      const decodedList = cmdA?.decoded_payloads || cmdA?.decoded_commands || [];
+      const cmdIndicators = cmdA?.indicators || [];
+      const cmdBoxHtml = (rawCmd || decodedList.length || cmdIndicators.length) ? `
+        <div class="flat-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <h3 style="margin:0;">Command-Line &amp; Decoded Payload Forensics</h3>
+            ${cmdA?.risk_score != null ? `<span class="status-chip" style="${cmdA.risk_score >= 60 ? "background:#450a0a;color:#fca5a5;border-color:#dc2626;" : (cmdA.risk_score >= 30 ? "background:#451a03;color:#fde68a;border-color:#d97706;" : "background:#052e16;color:#86efac;border-color:#16a34a;")}">Risk ${escapeHtml(cmdA.risk_score)}/100 (${escapeHtml(cmdA.risk_level || "—")})</span>` : ""}
+          </div>
+          ${rawCmd ? `<div style="margin-bottom:8px;"><div class="muted" style="font-size:11px;margin-bottom:3px;">Observed Command Line</div><pre style="white-space:pre-wrap;word-break:break-all;">${escapeHtml(rawCmd)}</pre></div>` : ""}
+          ${decodedList.length ? `<div style="margin-bottom:8px;"><div style="font-size:11px;color:#fca5a5;font-weight:600;margin-bottom:3px;">Decoded Base64 / Obfuscated Payload (${decodedList.length})</div><pre style="white-space:pre-wrap;word-break:break-all;border-color:#dc2626;background:#1f0d0d;color:#fecaca;">${escapeHtml(decodedList.map(x => typeof x === "string" ? x : (x.decoded || JSON.stringify(x))).join("\n---\n"))}</pre></div>` : ""}
+          ${cmdIndicators.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${cmdIndicators.map(ind => `<span class="ind-chip ${Number(ind.weight || 0) >= 25 ? "red" : "amber"}">${escapeHtml(String(ind.rule || ind).replaceAll("_", " "))}</span>`).join("")}</div>` : ""}
+        </div>` : "";
+
+      // 3. Email / PhishTool Forensics (PB-001)
+      const phishBoxHtml = pt ? `
+        <div class="flat-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+            <h3 style="margin:0;">Email &amp; PhishTool Forensics</h3>
+            <span class="status-chip">${escapeHtml(pt.risk?.verdict || pt.risk?.level || "Analyzed")} (Score: ${escapeHtml(pt.risk?.score ?? "—")})</span>
+          </div>
+          <div class="kv-row"><span class="k">Sender / Subject</span><span class="v">${escapeHtml(det.sender || "—")} · ${escapeHtml(det.subject || "—")}</span></div>
+          <div class="kv-row"><span class="k">Auth (SPF/DKIM/DMARC)</span><span class="v mono">${escapeHtml(det.auth_result || pt.headers?.auth_summary || "—")}</span></div>
+          <div class="kv-row"><span class="k">Indicators</span><span class="v">${escapeHtml((pt.risk?.reasons || pt.risk?.indicators || []).join("; ") || "None")}</span></div>
+        </div>` : "";
+
+      // 4. Asset, Identity, EDR, ITSM & Tempo Context Cards
+      const ctxCards = [];
+      if (pb.asset_context && pb.asset_context.status === "ok") {
+        const a = pb.asset_context;
+        ctxCards.push(`<div class="flat-box" style="margin:0;padding:10px 12px;"><h4 style="margin:0 0 6px;font-size:12px;">CMDB Asset Context</h4><div class="kv-row"><span class="k">Host / Criticality</span><span class="v">${escapeHtml(a.host || "—")} · <strong>${escapeHtml(a.criticality || "—")}</strong></span></div><div class="kv-row"><span class="k">Owner / OS</span><span class="v">${escapeHtml(a.owner || "—")} · ${escapeHtml(a.os || "—")}</span></div><div class="kv-row"><span class="k">EDR Contained</span><span class="v">${a.contained ? "ISOLATED" : "Active"}</span></div></div>`);
+      }
+      if (pb.user_context && pb.user_context.status === "ok") {
+        const u = pb.user_context;
+        ctxCards.push(`<div class="flat-box" style="margin:0;padding:10px 12px;"><h4 style="margin:0 0 6px;font-size:12px;">IdP Identity Context</h4><div class="kv-row"><span class="k">User / Dept</span><span class="v">${escapeHtml(u.username || u.user || "—")} · ${escapeHtml(u.department || "—")}</span></div><div class="kv-row"><span class="k">Privileged / MFA</span><span class="v">${u.privileged ? "YES (Privileged)" : "Standard"} · MFA: ${u.mfa_enabled ? "ON" : "OFF"}</span></div></div>`);
+      }
+      if (tempo && tempo.status === "ok") {
+        ctxCards.push(`<div class="flat-box" style="margin:0;padding:10px 12px;"><h4 style="margin:0 0 6px;font-size:12px;">Agentic Tempo &amp; Burst (PB-012)</h4><div class="kv-row"><span class="k">Tempo Score</span><span class="v"><strong>${escapeHtml(tempo.tempo_score)}/100</strong> (${escapeHtml(tempo.burst_rate_per_min ?? 0)} ev/min)</span></div><div class="kv-row"><span class="k">Frameworks</span><span class="v mono">${escapeHtml((tempo.framework_markers || []).join(", ") || "None")}</span></div></div>`);
+      }
+      if (prev && prev.status === "ok") {
+        ctxCards.push(`<div class="flat-box" style="margin:0;padding:10px 12px;"><h4 style="margin:0 0 6px;font-size:12px;">Fleet Prevalence (30d)</h4><div class="kv-row"><span class="k">Rarity</span><span class="v"><strong>${escapeHtml(prev.rarity || prev.prevalence_status || "—")}</strong></span></div><div class="kv-row"><span class="k">Occurrences</span><span class="v mono">${escapeHtml(prev.count ?? prev.total_matches ?? 0)} match(es) across ${escapeHtml(prev.distinct_hosts ?? "—")} host(s)</span></div></div>`);
+      }
+
+      // 5. Key Evidence & Step-5 Guardrail Audit
+      const keyEv = sr?.key_evidence || [];
+      const keyEvHtml = keyEv.length
+        ? `<ul style="margin:4px 0 0;padding-left:18px;font-size:12px;line-height:1.55;">${keyEv.map(x => `<li>${escapeHtml(x)}</li>`).join("")}</ul>`
+        : '<div class="muted" style="font-size:12px;">Waiting for AI evidence synthesis…</div>';
+
+      bodyHtml = `
+        <div class="center-scroll">
+          <div class="flat-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <h3 style="margin:0;">Key Forensic Evidence &amp; Triage Findings</h3>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <span class="status-chip">${escapeHtml(c.playbook_id || "Playbook")}</span>
+                <span class="status-chip">${escapeHtml(sr?.verdict || c.pipeline_status || "Pending")} (${escapeHtml(cd.confidence ?? sr?.confidence ?? "—")}%)</span>
+                ${cd.steps_label ? `<span class="status-chip mono">${escapeHtml(cd.steps_label)}</span>` : ""}
+              </div>
+            </div>
+            ${keyEvHtml}
+            ${cd.capped ? `<div class="wb-banner" style="margin:10px 0 0;font-size:11.5px;"><strong>Step-5 Confidence Guardrail Applied:</strong> Raw ${escapeHtml(cd.raw_confidence)}% → Capped to <strong>${escapeHtml(cd.confidence)}%</strong> (${escapeHtml(cd.band_id || "")}) — ${escapeHtml(cd.cap_reason || "")}</div>` : ""}
+            ${cd.spoofed_ticket_flag ? `<div class="wb-banner" style="margin:8px 0 0;border-color:#dc2626;background:#2a0e0e;color:#fecaca;font-size:11.5px;"><strong>Prompt-Injection / Spoofed Ticket Alert (N2):</strong> Ticket ID(s) found inside untrusted event telemetry were quarantined and ignored during confidence calibration.</div>` : ""}
+          </div>
+
+          <div class="flat-box">
+            <h3 style="margin:0 0 8px;">Extracted Indicators &amp; Threat Intel Verdicts (${iocRows.length})</h3>
+            ${iocTableHtml}
+          </div>
+
+          ${cmdBoxHtml}
+          ${phishBoxHtml}
+
+          ${ctxCards.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:12px;">${ctxCards.join("")}</div>` : ""}
+        </div>`;
+    } else if (wbSubTab === "correlation") {
+      const corr = correlationCache[c.case_id];
+      if (!corr || corr._loading) {
+        if (!corr) loadCaseCorrelation(c.case_id, true);
+        bodyHtml = `<div class="center-scroll"><div class="flat-box"><div class="muted">Loading correlated SIEM logs &amp; cross-alert incident cluster…</div></div></div>`;
+      } else if (corr._error) {
+        bodyHtml = `<div class="center-scroll"><div class="flat-box"><div class="muted">Could not load correlation data: ${escapeHtml(corr._error)}</div></div></div>`;
+      } else {
+        const inc = corr.incident || null;
+        const relAlerts = corr.related_alerts || [];
+        const logs = corr.correlated_logs || {};
+        const logEvents = logs.events || [];
+        const pbCorrs = corr.playbook_correlations || [];
+        const ents = corr.entities || {};
+        const entChips = Object.entries(ents).map(([k, v]) => `<span class="status-chip" style="font-size:11px;padding:2px 8px;">${escapeHtml(k)}: <strong>${escapeHtml(v)}</strong></span>`).join(" ");
+
+        const alertsRows = relAlerts.map(r => `
+          <tr>
+            <td><a href="#" class="mono" style="color:#60a5fa;" onclick="event.preventDefault();openCase('${escapeHtml(r.case_id)}');">${escapeHtml(r.case_id)}</a></td>
+            <td>${escapeHtml(r.rule_name || "—")}</td>
+            <td><span class="mono" style="font-size:11px;">${escapeHtml(r.playbook_id || "—")}</span></td>
+            <td>${r.match_reasons.map(m => `<span class="status-chip" style="font-size:10.5px;padding:1px 6px;margin-right:4px;">${escapeHtml(m)}</span>`).join("")}</td>
+            <td>${escapeHtml(r.verdict || r.pipeline_status || "—")}${r.confidence != null ? ` (${r.confidence}%)` : ""}</td>
+            <td class="mono muted" style="font-size:11px;">${escapeHtml(formatTime(r.created_at))}</td>
+          </tr>`).join("");
+
+        const logRows = logEvents.map((ev, idx) => {
+          const procOrSender = ev.sender || [ev.process_name, ev.parent_process ? `parent: ${ev.parent_process}` : ""].filter(Boolean).join(" · ") || "—";
+          const evNum = ev.event_id ?? (idx + 1);
+          const dKey = `corr_ev:${c.case_id}:${evNum}`;
+          return `
+            <tr>
+              <td class="mono muted" style="font-size:11px;">${escapeHtml(formatTime(ev.time))}</td>
+              <td class="mono">${escapeHtml(ev.host || "—")}</td>
+              <td class="muted" style="font-size:11.5px;">${escapeHtml([ev.source, ev.sourcetype].filter(Boolean).join(" / ") || "—")}</td>
+              <td>${escapeHtml(procOrSender)}</td>
+              <td>
+                <details ${wbOpenDetails.has(dKey) ? "open" : ""} ontoggle="toggleWbDetail(${escapeHtml(JSON.stringify(dKey))}, this.open)">
+                  <summary class="muted" style="cursor:pointer;font-size:11px;">Event #${escapeHtml(evNum)}</summary>
+                  <pre style="max-height:260px;overflow:auto;margin-top:6px;">${escapeHtml(JSON.stringify(ev.event || ev, null, 2))}</pre>
+                </details>
+              </td>
+            </tr>`;
+        }).join("");
+
+        const pbCards = pbCorrs.map(p => {
+          const d = p.data || {};
+          const summaryBits = [];
+          if (d.tempo_score != null) summaryBits.push(`Tempo Score: ${d.tempo_score}/100`);
+          if (d.burst_rate_per_min != null) summaryBits.push(`Burst: ${d.burst_rate_per_min}/min`);
+          if (d.framework_markers?.length) summaryBits.push(`Frameworks: ${d.framework_markers.join(", ")}`);
+          if (d.risk_score != null) summaryBits.push(`Risk: ${d.risk_score}/100 (${d.risk_level || ""})`);
+          if (d.prevalence_status) summaryBits.push(`Prevalence: ${d.prevalence_status} (${d.count ?? 0} hits)`);
+          if (d.total != null) summaryBits.push(`Matched: ${d.total}`);
+          if (d.matches?.length != null) summaryBits.push(`Matches: ${d.matches.length}`);
+          if (d.events?.length != null) summaryBits.push(`Events: ${d.events.length}`);
+          if (d.processes?.length != null) summaryBits.push(`Processes: ${d.processes.length}`);
+          const pKey = `corr_pb:${c.case_id}:${p.key}`;
+          return `
+            <div class="flat-box" style="margin-bottom:10px;padding:10px 12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div><strong>${escapeHtml(p.title)}</strong> <code style="font-size:11px;margin-left:6px;">${escapeHtml(p.tool)}</code></div>
+                <span class="status-chip connected" style="font-size:10.5px;">${escapeHtml(d.status || "ok")}</span>
+              </div>
+              ${summaryBits.length ? `<div class="muted mono" style="font-size:11.5px;margin-top:6px;">${escapeHtml(summaryBits.join(" · "))}</div>` : ""}
+              <details style="margin-top:6px;" ${wbOpenDetails.has(pKey) ? "open" : ""} ontoggle="toggleWbDetail(${escapeHtml(JSON.stringify(pKey))}, this.open)">
+                <summary class="muted" style="cursor:pointer;font-size:11px;">Inspect correlated output JSON</summary>
+                <pre style="max-height:240px;overflow:auto;margin-top:6px;">${escapeHtml(JSON.stringify(d, null, 2))}</pre>
+              </details>
+            </div>`;
+        }).join("");
+
+        bodyHtml = `
+          <div class="center-scroll">
+            <div class="wb-banner" style="margin:0 0 12px;line-height:1.5;">
+              <div><strong>Who runs correlation in VaultSOC?</strong></div>
+              <div>• <strong>SIEM Log &amp; Behavioral Correlation:</strong> ${escapeHtml(corr.attribution?.log_correlation_owner || "Triage Agent via Tool Vault Gateway")}</div>
+              <div>• <strong>Cross-Alert Incident Correlation:</strong> ${escapeHtml(corr.attribution?.alert_correlation_owner || "Incident Correlation Engine (N6)")}</div>
+              ${entChips ? `<div style="margin-top:6px;">Pivot Entities: ${entChips}</div>` : ""}
+            </div>
+
+            <div class="flat-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <h3 style="margin:0;">Correlated Alerts &amp; Incident Cluster (${relAlerts.length} related)</h3>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  ${inc ? `<span class="status-chip connected mono" style="font-size:11px;">${escapeHtml(inc.incident_id)} · ${inc.case_count} alert(s)</span>` : `<span class="status-chip" style="font-size:11px;">Standalone Alert</span>`}
+                  <button class="btn btn-sm" type="button" onclick="loadCaseCorrelation('${escapeHtml(c.case_id)}', true)">Refresh</button>
+                </div>
+              </div>
+              ${relAlerts.length ? `
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Case ID</th><th>Rule</th><th>Playbook</th><th>Shared Correlation Key</th><th>Verdict</th><th>Time</th></tr></thead>
+                    <tbody>${alertsRows}</tbody>
+                  </table>
+                </div>` : `<div class="muted" style="font-size:12px;">No other alerts in the queue currently share this host, user, sender, IP, or rule.</div>`}
+            </div>
+
+            <div class="flat-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <h3 style="margin:0;">Correlated SIEM Logs — Stage 2.1 (${logEvents.length} of ${logs.total_matches ?? logEvents.length} matched)</h3>
+                <span class="muted mono" style="font-size:11px;">${escapeHtml(JSON.stringify(logs.query || {}))}</span>
+              </div>
+              ${logEvents.length ? `
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead><tr><th>Time</th><th>Host</th><th>Source / Type</th><th>Process / Sender</th><th>Raw Event</th></tr></thead>
+                    <tbody>${logRows}</tbody>
+                  </table>
+                </div>` : `<div class="muted" style="font-size:12px;">No historical SIEM logs matched this pivot query (status: ${escapeHtml(logs.status || "—")}).</div>`}
+            </div>
+
+            <div class="flat-box">
+              <h3 style="margin:0 0 8px;">Playbook Behavioral Correlations — Stage 2.2 (${pbCorrs.length} tool(s))</h3>
+              ${pbCards || `<div class="muted" style="font-size:12px;">No Stage 2.2 behavioral correlation tools were executed for this playbook.</div>`}
+            </div>
+          </div>`;
+      }
     } else if (wbSubTab === "trace") {
-      const steps = (c.trace || []).map(s => `
+      const steps = (c.trace || []).map(s => {
+        const tKey = `trace_io:${c.case_id}:${s.agent}`;
+        return `
         <div class="trace-row ${stepClass(s.status)}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <strong>${escapeHtml(s.agent)}</strong>
             <span class="muted mono" style="font-size:11px;">${formatMs(s.duration_ms)} · ${escapeHtml(s.status)}</span>
           </div>
           <div class="muted" style="font-size:12px;margin-top:3px;">${escapeHtml(s.process)}</div>
-          <details style="margin-top:6px;">
+          <details style="margin-top:6px;" ${wbOpenDetails.has(tKey) ? "open" : ""} ontoggle="toggleWbDetail(${escapeHtml(JSON.stringify(tKey))}, this.open)">
             <summary class="muted" style="cursor:pointer;font-size:11.5px;">Input &amp; Output JSON</summary>
             <div class="grid-2" style="margin-top:6px;">
               <div><span class="muted" style="font-size:11px;">Input</span><pre>${escapeHtml(JSON.stringify(s.input, null, 2))}</pre></div>
               <div><span class="muted" style="font-size:11px;">Output</span><pre>${escapeHtml(JSON.stringify(s.output, null, 2))}</pre></div>
             </div>
           </details>
-        </div>`).join("") || '<div class="muted">No trace steps yet.</div>';
+        </div>`;
+      }).join("") || '<div class="muted">No trace steps yet.</div>';
       bodyHtml = `<div class="center-scroll">${steps}</div>`;
     } else if (wbSubTab === "hitl") {
       let controls = "";
@@ -7513,10 +8262,17 @@ def hitl_console():
       ? `<div class="live-bar"><span class="spinner"></span><span><strong>Automated triage running:</strong> ${escapeHtml(c.current_step || "Working…")} (auto-updating every 2s)</span></div>`
       : "";
 
+    const corrLogCt = (c.siem_context?.events || []).length;
+    const corrRelCt = (correlationCache[c.case_id]?.related_alerts || []).length;
+    const corrBadge = (corrLogCt + corrRelCt) > 0 ? ` (${corrLogCt} logs${corrRelCt ? ` · ${corrRelCt} alerts` : ""})` : "";
+    const evCount = (sr?.key_evidence || []).length + (c.vt_context?.lookups || []).length + (c.custom_ioc_context?.hits || []).length;
+    const evBadge = evCount > 0 ? ` (${evCount})` : "";
     document.getElementById("wbCenter").innerHTML = `
       <div class="wb-subbar">
         <div class="sub-tabs">
           <button class="sub-tab ${wbSubTab === "graph" ? "active" : ""}" onclick="setWbSubTab('graph')">Entity Graph</button>
+          <button class="sub-tab ${wbSubTab === "evidence" ? "active" : ""}" onclick="setWbSubTab('evidence')">Evidence${escapeHtml(evBadge)}</button>
+          <button class="sub-tab ${wbSubTab === "correlation" ? "active" : ""}" onclick="setWbSubTab('correlation')">Correlation${escapeHtml(corrBadge)}</button>
           <button class="sub-tab ${wbSubTab === "trace" ? "active" : ""}" onclick="setWbSubTab('trace')">Execution Trace</button>
           <button class="sub-tab ${wbSubTab === "hitl" ? "active" : ""}" onclick="setWbSubTab('hitl')">HITL Decision</button>
           <button class="sub-tab ${wbSubTab === "raw" ? "active" : ""}" onclick="setWbSubTab('raw')">Raw Event</button>
@@ -7529,6 +8285,24 @@ def hitl_console():
     `;
   }
 
+  const companionCollapsedStages = new Set();
+  function toggleCompanionStage(stageKey) {
+    if (companionCollapsedStages.has(stageKey)) companionCollapsedStages.delete(stageKey);
+    else companionCollapsedStages.add(stageKey);
+    const found = casesCache.find(x => x.case_id === selectedCaseId);
+    if (found) renderCompanion(found);
+  }
+  function toggleAllCompanionStages(caseId, collapse) {
+    const found = casesCache.find(x => x.case_id === caseId);
+    if (!found) return;
+    for (const s of (found.trace || [])) {
+      const k = `${caseId}:${s.agent}`;
+      if (collapse) companionCollapsedStages.add(k);
+      else companionCollapsedStages.delete(k);
+    }
+    renderCompanion(found);
+  }
+
   function renderCompanion(c) {
     const d = c.alert?.details || {};
     const sr = c.structured_result || null;
@@ -7538,13 +8312,100 @@ def hitl_console():
     const host = d["host.name"] || d.host?.name || d.host || "—";
 
     if (isActiveCase(c)) {
+      const trace = c.trace || [];
+      const doneCount = trace.filter(s => s.status && s.status !== "running").length;
+      const runningStep = trace.find(s => s.status === "running");
+      const totalPlanned = Math.max(doneCount + (runningStep ? 2 : 1), 6);
+      const pct = Math.min(95, Math.max(8, Math.round((doneCount / totalPlanned) * 100)));
+      const startedTs = c.started_at || c.created_at;
+      const elapsedSec = startedTs ? Math.max(0, Math.round((Date.now() - Date.parse(startedTs)) / 1000)) : 0;
+      const ll = c.live_llm || null;
+      const llmElapsed = ll?.started_at ? Math.max(0, Math.round((Date.now() - Date.parse(ll.started_at)) / 1000)) : 0;
+
+      const allMinimized = trace.length > 0 && trace.every(s => companionCollapsedStages.has(`${c.case_id}:${s.agent}`));
+      const stepItemsHtml = trace.map(s => {
+        const isRun = s.status === "running";
+        const isSkip = String(s.status || "").startsWith("skipped");
+        const isErr = s.status === "error" || s.status === "failed";
+        const sKey = `${c.case_id}:${s.agent}`;
+        const isMin = companionCollapsedStages.has(sKey);
+        const icon = isRun
+          ? '<span class="spinner" style="width:11px;height:11px;border-width:2px;flex-shrink:0;"></span>'
+          : (isErr ? '<span style="color:#f87171;font-weight:700;">✕</span>' : (isSkip ? '<span class="muted">–</span>' : '<span style="color:#22c55e;font-weight:700;">✓</span>'));
+        const dur = isRun ? "running…" : formatMs(s.duration_ms);
+        return `
+          <div style="display:flex;gap:8px;align-items:flex-start;padding:${isMin ? "5px 8px" : "6px 8px"};border-radius:4px;background:${isRun ? "rgba(59,130,246,0.12)" : "rgba(255,255,255,0.02)"};border:1px solid ${isRun ? "rgba(59,130,246,0.35)" : "rgba(255,255,255,0.05)"};margin-bottom:5px;">
+            <div style="margin-top:2px;width:14px;text-align:center;">${icon}</div>
+            <div style="flex:1;min-width:0;">
+              <div onclick="toggleCompanionStage(${escapeHtml(JSON.stringify(sKey))})" style="display:flex;justify-content:space-between;gap:6px;align-items:center;cursor:pointer;user-select:none;" title="${isMin ? "Expand stage details" : "Minimize stage details"}">
+                <strong style="font-size:11.5px;color:${isRun ? "#93c5fd" : "var(--text)"};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(s.agent)}</strong>
+                <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                  <span class="mono muted" style="font-size:10.5px;white-space:nowrap;">${escapeHtml(dur)}</span>
+                  <span class="muted" style="font-size:11px;width:12px;text-align:center;">${isMin ? "▸" : "▾"}</span>
+                </span>
+              </div>
+              ${isMin ? "" : `<div class="muted" style="font-size:11px;margin-top:3px;line-height:1.35;word-break:break-word;">${escapeHtml(s.process || "")}</div>`}
+            </div>
+          </div>`;
+      }).join("");
+
+      const seenAgents = trace.map(s => String(s.agent || ""));
+      const upcoming = [];
+      if (!seenAgents.some(a => a.startsWith("2.1"))) upcoming.push("2.1 SIEM Historical Log Correlation");
+      if (!seenAgents.some(a => a.startsWith("4."))) upcoming.push("4. LLM Reasoning & Verdict Draft");
+      if (!seenAgents.some(a => a.startsWith("5."))) upcoming.push("5. Confidence Calibration & Policy Gate");
+      if (!seenAgents.some(a => a.startsWith("6."))) upcoming.push("6. Decision Agent Recommendation & HITL");
+      const upcomingHtml = upcoming.map(lbl => `
+        <div style="display:flex;gap:8px;align-items:center;padding:4px 8px;opacity:0.48;font-size:11px;">
+          <span style="width:14px;text-align:center;">○</span>
+          <span>${escapeHtml(lbl)}</span>
+        </div>`).join("");
+
+      let thinkingHtml = "";
+      if (ll) {
+        const streamKey = `${c.case_id}:__live_stream__`;
+        const streamMin = companionCollapsedStages.has(streamKey);
+        const phaseTxt = ll.phase === "streaming"
+          ? `Streaming response from <code>${escapeHtml(ll.model)}</code> (${ll.streamed_chunks || 0} chunks · ${llmElapsed}s)`
+          : `Reading ~${ll.prompt_est_tokens || 0} evidence tokens on <code>${escapeHtml(ll.model)}</code> (${llmElapsed}s prefill…)`;
+        thinkingHtml = `
+          <div class="comp-card" style="border-color:rgba(59,130,246,0.35);background:#121826;">
+            <div onclick="toggleCompanionStage(${escapeHtml(JSON.stringify(streamKey))})" style="display:flex;align-items:center;justify-content:space-between;gap:7px;cursor:pointer;user-select:none;margin-bottom:${streamMin ? "0" : "6px"};" title="${streamMin ? "Expand reasoning stream" : "Minimize reasoning stream"}">
+              <div style="display:flex;align-items:center;gap:7px;">
+                <span class="spinner" style="width:12px;height:12px;border-width:2px;"></span>
+                <strong style="font-size:11.5px;color:#93c5fd;">AI Reasoning Stream</strong>
+              </div>
+              <span class="muted mono" style="font-size:10.5px;">${llmElapsed}s ${streamMin ? "▸" : "▾"}</span>
+            </div>
+            ${streamMin ? "" : `
+              <div style="font-size:11.5px;color:#cbd5e1;margin-bottom:${ll.preview ? "6px" : "0"};">${phaseTxt}</div>
+              ${ll.preview ? `<pre style="max-height:160px;overflow:auto;font-size:10.5px;background:#0a0e17;border:1px solid #1e293b;padding:7px;border-radius:4px;white-space:pre-wrap;word-break:break-word;margin:0;color:#a5f3fc;">${escapeHtml(ll.preview)}</pre>` : ""}
+            `}
+          </div>`;
+      }
+
       document.getElementById("companionBody").innerHTML = `
-        <div class="prompt-chip-row"><span class="prompt-chip">Explain this alert</span></div>
+        <div class="prompt-chip-row"><span class="prompt-chip">${escapeHtml(c.playbook_id || "Playbook")} · Live Execution</span></div>
         <div class="comp-card">
-          <h4>Analyzing Alert…</h4>
-          <p class="muted">${escapeHtml(c.current_step || "Running automated triage pipeline.")}</p>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <h4 style="margin:0;">${c.pipeline_status === "QUEUED" ? "Queued for Triage…" : "Analyzing Alert…"}</h4>
+            <span class="mono muted" style="font-size:11px;">${elapsedSec}s</span>
+          </div>
+          <p class="muted" style="margin:4px 0 8px;font-size:11.5px;">${escapeHtml(c.current_step || "Running automated triage pipeline.")}</p>
+          <div style="height:5px;background:#262626;border-radius:3px;overflow:hidden;">
+            <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#2563eb,#60a5fa);transition:width 0.3s ease;"></div>
+          </div>
+        </div>
+        ${thinkingHtml}
+        <div class="comp-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
+            <h4 style="margin:0;">Agent Execution Steps (${doneCount} done${runningStep ? " · 1 running" : ""})</h4>
+            ${trace.length ? `<button class="btn btn-sm" type="button" style="padding:2px 7px;font-size:10.5px;" onclick="toggleAllCompanionStages(${escapeHtml(JSON.stringify(c.case_id))}, ${!allMinimized})">${allMinimized ? "Expand all" : "Minimize all"}</button>` : ""}
+          </div>
+          ${stepItemsHtml || '<div class="muted" style="font-size:11.5px;">Waiting for worker to start playbook…</div>'}
+          ${upcomingHtml}
         </div>`;
-      document.getElementById("companionFoot").innerHTML = '<div class="muted" style="font-size:11.5px;">Waiting for automated steps to complete…</div>';
+      document.getElementById("companionFoot").innerHTML = `<div class="muted" style="font-size:11.5px;">Live trace refreshing every 2s · ${escapeHtml(c.playbook_name || c.playbook_id || "")}</div>`;
       return;
     }
 
@@ -8126,9 +8987,10 @@ def hitl_console():
 
   async function loadResearch() {
     const src = document.getElementById("resSourceFilter")?.value || "all";
+    const eng = document.getElementById("resEngineFilter")?.value || "llm_only";
     try {
       const [mRes, sRes] = await Promise.all([
-        fetch(`/api/research/metrics?source=${encodeURIComponent(src)}`, { headers: reviewAuthHeaders() }),
+        fetch(`/api/research/metrics?source=${encodeURIComponent(src)}&engine=${encodeURIComponent(eng)}`, { headers: reviewAuthHeaders() }),
         fetch("/api/research/snapshots?limit=25", { headers: reviewAuthHeaders() }),
       ]);
       if (!mRes.ok) throw new Error(`Metrics HTTP ${mRes.status}`);
@@ -8156,7 +9018,11 @@ def hitl_console():
     document.getElementById("resEff").textContent = `${eff.mean_latency_ms != null ? formatMs(eff.mean_latency_ms) : "—"} / ${fmtTok(eff.mean_tokens_per_llm_case || 0)}`;
 
     const bySrc = Object.entries(c.by_source || {}).map(([k, v]) => `${k}: ${v}`).join(" · ") || "none yet";
-    document.getElementById("resBanner").innerHTML = `Label sources: <span class="mono">${escapeHtml(bySrc)}</span> · Uncertain: ${c.labeled_uncertain || 0} · Unlabeled: ${c.unlabeled || 0}`;
+    const covTxt = c.llm_coverage_pct != null ? `${c.llm_completed_cases || 0}/${c.completed_all_engines || 0} (${c.llm_coverage_pct}%)` : "—";
+    const exclTxt = d.engine_filter === "llm_only" && (c.fallback_excluded_count || 0) > 0
+      ? ` · <strong style="color:#f59e0b;">${c.fallback_excluded_count} deterministic fallback case(s) excluded</strong>`
+      : "";
+    document.getElementById("resBanner").innerHTML = `Engine: <strong class="mono">${escapeHtml(d.engine_filter || "llm_only")}</strong> · LLM Coverage: <span class="mono">${escapeHtml(covTxt)}</span>${exclTxt} · Label sources: <span class="mono">${escapeHtml(bySrc)}</span> · Unlabeled: ${c.unlabeled || 0}`;
 
     document.getElementById("resConfusion").innerHTML = `
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;text-align:center;">
@@ -8320,7 +9186,8 @@ def hitl_console():
 
   function downloadResearch(fmt) {
     const src = document.getElementById("resSourceFilter")?.value || "all";
-    window.location.href = `/api/research/export.${fmt}?source=${encodeURIComponent(src)}`;
+    const eng = document.getElementById("resEngineFilter")?.value || "llm_only";
+    window.location.href = `/api/research/export.${fmt}?source=${encodeURIComponent(src)}&engine=${encodeURIComponent(eng)}`;
   }
 
   loadPauseState();

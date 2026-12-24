@@ -18,6 +18,7 @@ Measured live on `soc-bootcamp-triage-agent-1` calling host Ollama (`qwen2.5:3b`
 | Token generation time (`~8.8 tok/s`) | `>103.7 s` | **`23.7 s`** | **−77.1%+** |
 | **Total end-to-end case time** | **`180.0 s` (Timeout)** | **`66.6 s` (`READY_FOR_REVIEW`)** | **~2.7× faster, 0% timeout** |
 | Resulting model / verdict | `null` (fallback) | `qwen2.5:3b` (`Suspicious`, `78%`) | **100% valid JSON** |
+| Remote cross-Codespace (`qwen2.5:1.5b`, SSE stream) | `100.0 s` (`HTTP 504` tunnel timeout) | **`62.6 s` (`READY_FOR_REVIEW`)** | **0% `504` via SSE streaming** |
 
 ---
 
@@ -31,8 +32,8 @@ flowchart LR
     C --> E["3. Replay Cache Lookup"]
     D --> E
     E -- "Cache Hit" --> H["0 ms Instant Replay"]
-    E -- "Cache Miss" --> F["4. Ollama / llama.cpp (GBNF JSON Grammar + max_tokens=420)"]
-    F --> G["5. Deterministic Step-5 Confidence Guardrail"]
+    E -- "Cache Miss" --> F["4. Ollama / llama.cpp (SSE stream=true + max_tokens=420)"]
+    F --> G["5. Resilient JSON Parser & Step-5 Confidence Guardrail"]
 ```
 
 ---
