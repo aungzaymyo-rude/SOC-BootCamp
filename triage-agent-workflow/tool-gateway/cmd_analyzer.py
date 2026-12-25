@@ -94,6 +94,11 @@ SUSPICIOUS_PATTERNS: list[tuple[str, re.Pattern[str], int, str]] = [
     ("linux_tmp_staging", re.compile(r"(?:^|[\s'\"=])(?:/tmp/|/dev/shm/|/var/tmp/)\S+"), 14, "T1059.004"),
     ("linux_ssh_authorized_keys", re.compile(r"\.ssh/authorized_keys\b"), 30, "T1098.004"),
     ("linux_useradd_or_root_uid", re.compile(r"\b(?:useradd|adduser)\b"), 28, "T1136.001"),
+    # Offensive security, ADCS abuse, webshell probes & autonomous agentic frameworks
+    ("adcs_certipy_abuse", re.compile(r"(?:\bcertipy(?:\.py)?\s+(?:req|auth|shadow|find|account|forge|ca)\b|-template\s+\S+.*-upn\s+\S*admin)", re.I), 55, "T1649"),
+    ("webshell_os_probe", re.compile(r"(?::osprobe_|osprobe_%os%|echo\s+['\"]?:?[a-z0-9_-]*probe[a-z0-9_%:-]*)", re.I), 45, "T1505.003"),
+    ("offensive_agentic_framework", re.compile(r"(?:\b(?:artex|cyberstrike|pentestgpt|hexstrike|pentagi|neurosploit|openhack|mcp-kali|kaligpt|adaptixc2|redamon|xalgorix|cyber-autoagent|agent-zero)\b|--dangerously-skip-permissions)", re.I), 50, "T1588.002"),
+    ("offensive_security_tooling", re.compile(r"\b(?:impacket|secretsdump|bloodhound|sharphound|rubeus|chisel|ligolo|nuclei|sqlmap|ffuf|gobuster|hydra|responder|evil-winrm|crackmapexec|netexec|kerbrute)\b", re.I), 45, "T1588.002"),
 ]
 
 OFFICE_PARENTS = {"winword.exe", "excel.exe", "outlook.exe", "powerpnt.exe", "onenote.exe"}

@@ -27,6 +27,23 @@ SEED_ASSETS = [
     ("ubuntu-prod-01", "linux", "prod", "tier1_prod", "WebOps", "Engineering", "nginx,systemd,sshd"),
     ("ubuntu-prod-02", "linux", "staging", "tier2_server", "DevOps", "Engineering", "python3,dockerd,sshd"),
     ("sysmonlinux-ctus-attack-range-5501", "linux", "prod", "tier2_server", "SecOps", "Security", "splunkd,sshd,systemd"),
+    # SC01-SC06 authorized admin/CI/MLOps/AppSec/QA hosts (Part 2 balanced benign-FP context)
+    ("win-admin-01.corp.local", "windows", "corp", "tier2_server", "IT Ops", "Infrastructure", "powershell.exe,schtasks.exe,sc.exe,bitsadmin.exe,wmic.exe,whoami.exe,msiexec.exe"),
+    ("win-ci-01.corp.local", "windows", "staging", "tier2_server", "DevOps", "Engineering", "powershell.exe,msbuild.exe,certutil.exe,bitsadmin.exe,git.exe,python.exe"),
+    ("win-patch-01.corp.local", "windows", "prod", "tier2_server", "PatchOps", "Infrastructure", "powershell.exe,wusa.exe,bitsadmin.exe,sc.exe,reg.exe,schtasks.exe"),
+    ("ci-runner-linux-01", "linux", "staging", "tier2_server", "DevOps", "Engineering", "bash,sh,curl,python3,base64,tar,chmod,crontab,git,docker"),
+    ("ansible-ctrl-01", "linux", "corp", "tier2_server", "SRE", "Infrastructure", "ansible,ssh,python3,systemctl,sudo,uname,whoami,id,cat,find"),
+    ("backup-linux-01", "linux", "prod", "tier2_server", "InfraOps", "Infrastructure", "bash,tar,gzip,rsync,systemctl,crontab,rm,find,base64"),
+    ("cloud-aws-prod-01", "cloud_aws", "prod", "tier1_prod", "CloudSec", "Infrastructure", "cloudtrail,guardduty,kms"),
+    ("cloud-mlops-01", "cloud_aws", "staging", "tier2_server", "MLOps", "AI Platform", "bedrock,iam,sts,s3,cloudwatch,terraform,aws-cli"),
+    ("cloud-iac-runner-01", "cloud_azure", "staging", "tier2_server", "CloudOps", "Infrastructure", "az-cli,terraform,arm-deploy,nsg-update,keyvault,ec2-dryrun"),
+    ("linux-app-01", "linux", "prod", "tier1_prod", "WebOps", "Engineering", "nginx,java,systemd,sshd"),
+    ("linux-app-02", "linux", "prod", "tier1_prod", "WebOps", "Engineering", "nginx,python3,systemd,sshd"),
+    ("appsec-scanner-01", "linux", "security_lab", "tier2_server", "AppSec", "Security", "pentestgpt,cai,ollama,python3,nuclei,burp-ai-agent,mcp-server"),
+    ("dev-ai-sandbox-01", "linux", "dev", "tier3_workstation", "AI-Eng", "Engineering", "ollama,llama-server,cursor,code,python3,gguf,huggingface-cli"),
+    ("dns-gw-01", "linux", "prod", "tier1_prod", "NetOps", "Infrastructure", "unbound,named,zeek"),
+    ("qa-dast-01", "linux", "staging", "tier2_server", "AppSec", "Security", "nuclei,dalfox,curl,python3,interactsh,oast-client,webhook-tester"),
+    ("mon-synth-01", "linux", "prod", "tier2_server", "SRE", "Infrastructure", "curl,dig,http-probe,zeek-sensor,prometheus-blackbox"),
 ]
 
 SEED_USERS = [
@@ -40,12 +57,32 @@ SEED_USERS = [
     ("root", "root", "local_admin", "OS", 1, 1, "high"),
     ("www-data", "www-data", "service_account", "WebOps", 0, 0, "low"),
     ("devuser", "Dev User", "standard", "Engineering", 1, 0, "low"),
+    ("svc_sccm_patch", "SCCM Patch Service", "service_account", "IT Ops", 1, 0, "low"),
+    ("svc_ci_runner", "GitHub Actions CI Runner", "service_account", "Engineering", 1, 0, "low"),
+    ("svc_ansible", "Ansible Automation Controller", "service_account", "Infrastructure", 1, 0, "low"),
+    ("svc_terraform_iac", "Terraform Cloud IaC Role", "service_account", "Infrastructure", 1, 0, "low"),
+    ("svc_mlops_bedrock", "Bedrock Eval Pipeline", "service_account", "AI Platform", 1, 0, "low"),
+    ("appsec_lead", "Maya Patel (AppSec Lead)", "security_engineer", "Security", 1, 0, "low"),
+    ("ml_engineer", "Kenji Sato (ML Engineer)", "engineer", "Engineering", 1, 0, "low"),
+    ("sre_oncall", "Elena Novak (SRE)", "sre_admin", "Infrastructure", 1, 0, "low"),
 ]
 
 SEED_TICKETS = [
     ("INC0048291", "INC", "OPEN", "Confirmed compromised executive laptop (win-exec-01) — isolate pending IR", "win-exec-01", "IR-Team", "", ""),
     ("CHG0012045", "CHG", "APPROVED", "Scheduled nginx & OS patching on ubuntu-prod-02", "ubuntu-prod-02", "DevOps", "2026-12-18T00:00:00Z", "2026-12-19T00:00:00Z"),
     ("CHG0012099", "CHG", "APPROVED", "Planned Windows Defender signature update on win-3459", "win-3459", "IT Ops", "2026-12-17T00:00:00Z", "2026-12-18T23:59:59Z"),
+    ("CHG0015011", "CHG", "APPROVED", "Approved IT Ops PowerShell & scheduled task maintenance window (inventory, services, patching)", "win-admin-01.corp.local", "IT Ops", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015012", "CHG", "APPROVED", "Approved CI/CD build & signed artifact staging via PowerShell and BITSAdmin", "win-ci-01.corp.local", "DevOps", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015013", "CHG", "APPROVED", "Approved monthly Windows OS patch deployment and Defender/service verification", "win-patch-01.corp.local", "PatchOps", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015021", "CHG", "APPROVED", "Approved CI/CD Linux build, package download, base64 artifact decode, and staging deployment", "ci-runner-linux-01", "DevOps", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015022", "CHG", "APPROVED", "Approved Ansible fleet configuration audit, sudoers/account compliance check, and service reload", "ansible-ctrl-01", "SRE", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015023", "CHG", "APPROVED", "Approved nightly backup rotation, temp script cleanup, and cron schedule update", "backup-linux-01", "InfraOps", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015041", "CHG", "APPROVED", "Approved AWS Bedrock model evaluation & quota listing by MLOps staging pipeline", "cloud-mlops-01", "MLOps", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015042", "CHG", "APPROVED", "Approved Terraform / Azure ARM validation, EC2 DryRun preflight, and staging NSG update", "cloud-iac-runner-01", "CloudOps", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015051", "CHG", "APPROVED", "Approved Q4 Purple-Team & AppSec authorized scanner / AI pentest lab validation (scoped to security_lab)", "appsec-scanner-01", "AppSec", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015052", "CHG", "APPROVED", "Approved local LLM model weights download (GGUF), Ollama server startup, and AI IDE plugin configuration", "dev-ai-sandbox-01", "AI-Eng", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015061", "CHG", "APPROVED", "Approved QA & AppSec DAST staging webhook / OOB callback connectivity and API proxy verification", "qa-dast-01", "AppSec", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
+    ("CHG0015062", "CHG", "APPROVED", "Approved SRE synthetic DNS/HTTP canary probe and internal service health monitoring", "mon-synth-01", "SRE", "2026-12-01T00:00:00Z", "2027-01-31T23:59:59Z"),
 ]
 
 TRUSTED_SIGNATURES = {

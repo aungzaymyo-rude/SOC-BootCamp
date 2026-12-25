@@ -1,0 +1,38 @@
+[
+  {
+    "run": 1,
+    "alert_id": "89e21da6-c235-4405-86c7-939acbcc36a2",
+    "case_id": "CASE-20261225-CA8C76",
+    "rule_name": "Ares Certipy Output File Names",
+    "playbook_id": "PB-012",
+    "llm_used": false,
+    "model_used": null,
+    "verdict": "True Positive (Autonomous Agentic Attack)",
+    "raw_confidence": 94,
+    "final_confidence": 94,
+    "band_id": "S3",
+    "steps_completed": "STEPS_COMPLETED: 11/11",
+    "ground_truth": "TP_MALICIOUS",
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "wall_s": 102.9
+  },
+  {
+    "run": 1,
+    "alert_id": "31823072-a47b-4712-9206-eb9b2939e65f",
+    "case_id": "CASE-20261225-B6F0A8",
+    "rule_name": "CyberStrikeAI Webshell OS Probe Command",
+    "playbook_id": "PB-012",
+    "llm_used": true,
+    "model_used": "qwen2.5:3b",
+    "verdict": "Suspicious",
+    "raw_confidence": 85,
+    "final_confidence": 85,
+    "band_id": "S3",
+    "steps_completed": "STEPS_COMPLETED: 10/10",
+    "ground_truth": "TP_MALICIOUS",
+    "prompt_tokens": 1208,
+    "completion_tokens": 202,
+    "wall_s": 75.3
+  }
+]

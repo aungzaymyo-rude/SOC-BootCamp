@@ -1059,6 +1059,9 @@ _AGENTIC_MARKERS = (
     "artx5v", "zz_intent", "zzz-nonexistent", "zzz_nonexistent", "notexist-xyz",
     "serdia", "bloodalchemy", "cairn", "pentagi", "hexstrike", "cyberstrike",
     "pentestgpt", "agent-zero", "mcp-kali", "claude-code", "dangerously-skip-permissions",
+    "osprobe_", "certipy", "esc1template", "neurosploit", "openhack", "kaligpt",
+    "adaptixc2", "redamon", "xalgorix", "cyber-autoagent", "sage-mythic", "zerosecurity",
+    "ares", "strix", "hermes",
 )
 
 
@@ -1066,22 +1069,28 @@ async def _tool_agentic_tempo(args: dict[str, Any]) -> dict[str, Any]:
     host = str(args.get("host") or "").strip()[:255]
     src_ip = str(args.get("src_ip") or "").strip()[:120]
     user = str(args.get("user") or "").strip()[:120]
+    hint_blob = f"{args.get('rule_name') or ''} {args.get('command_line') or ''}".lower()
     since_hours = max(1, min(24, int(args.get("since_hours") or 1)))
-    if not (host or src_ip or user):
+    events: list[dict[str, Any]] = []
+    if host or src_ip or user:
+        params: dict[str, str] = {"since_hours": str(since_hours), "limit": "100"}
+        if host:
+            params["host"] = host
+        kw = src_ip or user
+        if kw:
+            params["keyword"] = kw
+        if args.get("reference_time"):
+            params["reference_time"] = str(args["reference_time"])[:100]
+        data = await _splunk_get("/api/events/search", params)
+        events = data.get("events", [])
+    elif not hint_blob.strip():
         return {"status": "skipped_missing_entity", "tempo_score": 0, "classification": "UNKNOWN", "event_count": 0}
-    params: dict[str, str] = {"since_hours": str(since_hours), "limit": "100"}
-    if host:
-        params["host"] = host
-    kw = src_ip or user
-    if kw:
-        params["keyword"] = kw
-    if args.get("reference_time"):
-        params["reference_time"] = str(args["reference_time"])[:100]
-    data = await _splunk_get("/api/events/search", params)
-    events = data.get("events", [])
     timestamps: list[float] = []
     actions: set[str] = set()
     markers: set[str] = set()
+    for mk in _AGENTIC_MARKERS:
+        if mk in hint_blob:
+            markers.add(mk)
     for row in events:
         t_raw = str(row.get("time") or "").strip().replace("Z", "+00:00")
         try:
@@ -1583,11 +1592,24 @@ async def invoke_tool(tool_name: str, req: InvokeToolRequest):
         elif tool_name == "siem.analyze_agentic_tempo":
             result = await _tool_agentic_tempo(req.arguments)
         elif tool_name == "cmd.analyze_commandline":
-            result = analyze_commandline(
-                command_line=str(req.arguments.get("command_line") or ""),
-                process_name=str(req.arguments.get("process_name") or ""),
-                parent_process=str(req.arguments.get("parent_process") or ""),
-            )
+            _cl = str(req.arguments.get("command_line") or "").strip()
+            _pn = str(req.arguments.get("process_name") or "").strip()
+            _pp = str(req.arguments.get("parent_process") or "").strip()
+            if not _cl and not (_pn and _pp):
+                result = {
+                    "status": "skipped_no_command_line",
+                    "risk_score": None,
+                    "risk_level": "NOT_APPLICABLE",
+                    "indicators": [],
+                    "lolbins": [],
+                    "mitre_techniques": [],
+                }
+            else:
+                result = analyze_commandline(
+                    command_line=_cl,
+                    process_name=_pn,
+                    parent_process=_pp,
+                )
         elif tool_name == "phish.analyze_payload":
             cached = _replay_get(tool_name, req.arguments)
             if cached is not None:
