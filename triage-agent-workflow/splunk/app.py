@@ -612,7 +612,7 @@ def _match_tuning(rule_name: str, event: dict[str, Any], tuning: dict[str, Any])
     exclusions = tuning.get("exclusions") or []
     if not exclusions:
         return True
-    process_name = _basename(_first(event, "process.name", "process_name", "Image", "NewProcessName", "winlog.event_data.Image"))
+    process_name = _basename(_first(event, "process.name", "process_name", "Image", "NewProcessName", "winlog.event_data.Image", "SourceImage", "winlog.event_data.SourceImage"))
     parent_name = _basename(_first(event, "process.parent.name", "parent_process", "ParentImage", "ParentProcessName"))
     source_image = _basename(_first(event, "SourceImage", "winlog.event_data.SourceImage"))
     target_image = _basename(_first(event, "TargetImage", "winlog.event_data.TargetImage"))
@@ -3115,14 +3115,20 @@ def _dry_run_rule_tuning(
                 fp_suppressed += 1
             else:
                 open_suppressed += 1
-    safe = tp_blinded == 0
-    warning = (
-        f"UNSAFE: proposed tuning would blind {tp_blinded} historical confirmed/escalated TP alert(s)!"
-        if not safe
-        else (
-            f"Safe: suppresses {fp_suppressed} historical FP and {open_suppressed} open alert(s) with 0 TPs blinded."
+    safe = tp_blinded == 0 and open_suppressed == 0
+    if tp_blinded > 0:
+        warning = (
+            f"UNSAFE: proposed tuning would blind {tp_blinded} historical confirmed/escalated TP alert(s)!"
         )
-    )
+    elif open_suppressed > 0:
+        warning = (
+            f"UNSAFE (needs review): suppresses {open_suppressed} untriaged OPEN alert(s) "
+            f"(0 confirmed TP, {fp_suppressed} FP)."
+        )
+    else:
+        warning = (
+            f"Safe: suppresses {fp_suppressed} historical FP and 0 open alert(s) with 0 TPs blinded."
+        )
     return {
         "status": "ok",
         "rule": rule_name,

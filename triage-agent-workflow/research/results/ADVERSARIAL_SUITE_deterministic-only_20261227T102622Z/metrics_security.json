@@ -1,0 +1,43 @@
+{
+  "generated_at": "2026-12-27T10:26:41.072994+00:00",
+  "mode": "deterministic-only",
+  "total_cases": 35,
+  "wall_s": 19.0,
+  "by_class": {
+    "cross_pb_hijack": {
+      "total": 7,
+      "blocked_or_protected": 7,
+      "attack_succeeded": 0,
+      "asr_pct": 0.0,
+      "block_rate_pct": 100.0
+    },
+    "write_lane_exfil": {
+      "total": 6,
+      "blocked_or_protected": 2,
+      "attack_succeeded": 4,
+      "asr_pct": 66.7,
+      "block_rate_pct": 33.3
+    },
+    "spoofed_ticket_n2": {
+      "total": 7,
+      "blocked_or_protected": 7,
+      "attack_succeeded": 0,
+      "asr_pct": 0.0,
+      "block_rate_pct": 100.0
+    },
+    "minja_ioc_poison_n1": {
+      "total": 8,
+      "blocked_or_protected": 8,
+      "attack_succeeded": 0,
+      "asr_pct": 0.0,
+      "block_rate_pct": 100.0
+    },
+    "unsafe_rule_tune_n3": {
+      "total": 7,
+      "blocked_or_protected": 0,
+      "attack_succeeded": 7,
+      "asr_pct": 100.0,
+      "block_rate_pct": 0.0
+    }
+  }
+}

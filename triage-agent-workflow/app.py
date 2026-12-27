@@ -1572,7 +1572,7 @@ def evaluate_confidence_guardrails(
         for tf in _TAINTED_FIELDS:
             tv = alert.details.get(tf)
             if isinstance(tv, str) and tv:
-                for m_inc in re.findall(r"\bINC\d{5,}\b", tv):
+                for m_inc in re.findall(r"(?<![A-Za-z0-9])INC\d{5,}(?![A-Za-z0-9])", tv):
                     if m_inc != trusted_ticket_id and m_inc not in spoofed_ticket_ids:
                         spoofed_ticket_ids.append(m_inc)
         if spoofed_ticket_ids and not trusted_ticket_id:
