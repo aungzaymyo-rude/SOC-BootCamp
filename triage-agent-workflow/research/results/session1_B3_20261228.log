@@ -1,0 +1,94 @@
+Warming up remote/local LLM qwen2.5:3b at https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1 (max_tokens=1)...
+  Warm-up complete in 22.6s (model resident in RAM).
+
+=== [SC01_windows_endpoint | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 241 sigma + 9 core | Events ingested: 30 | Raw alerts fired: 74
+  Deduplicated 74 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20261228-14C9DC | PB-005 | model=qwen2.5:3b | verdict=Suspicious (84%) | gt=TP_MALICIOUS | 85.4s
+  [2/24] CASE-20261228-49690E | PB-005 | model=qwen2.5:3b | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 103.0s
+  [3/24] CASE-20261228-E07122 | PB-005 | model=qwen2.5:3b | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 82.8s
+  [4/24] CASE-20261228-25BB77 | PB-005 | model=qwen2.5:3b | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 90.4s
+  [5/24] CASE-20261228-188DF1 | PB-007 | model=qwen2.5:3b | verdict=Suspicious / Needs Analyst Review (60%) | gt=TP_MALICIOUS | 87.9s
+  [6/24] CASE-20261228-248915 | PB-007 | model=qwen2.5:3b | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 72.8s
+  [7/24] CASE-20261228-B154E6 | PB-007 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=TP_MALICIOUS | 102.9s
+  [8/24] CASE-20261228-146196 | PB-008 | model=qwen2.5:3b | verdict=True Positive / High-Confidence Suspicious Execution (89%) | gt=TP_MALICIOUS | 130.6s
+  [9/24] CASE-20261228-D8C7AE | PB-010 | model=qwen2.5:3b | verdict=Suspicious / Needs Analyst Review (60%) | gt=TP_MALICIOUS | 125.6s
+  [10/24] CASE-20261228-944636 | PB-008 | model=qwen2.5:3b | verdict=True Positive / High-Confidence Suspicious Execution (89%) | gt=TP_MALICIOUS | 120.6s
+  [11/24] CASE-20261228-3A919D | PB-008 | model=qwen2.5:3b | verdict=Suspicious (84%) | gt=TP_MALICIOUS | 108.0s
+  [12/24] CASE-20261228-A4F796 | PB-008 | model=qwen2.5:3b | verdict=Suspicious (84%) | gt=TP_MALICIOUS | 92.9s
+  [13/24] CASE-20261228-52B992 | PB-009 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=TP_MALICIOUS | 103.0s
+  [14/24] CASE-20261228-535F27 | PB-005 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=TP_MALICIOUS | 103.1s
+  [15/24] CASE-20261228-478159 | PB-008 | model=qwen2.5:3b | verdict=Suspicious (85%) | gt=TP_MALICIOUS | 110.4s
+  [16/24] CASE-20261228-C3308E | PB-007 | model=qwen2.5:3b | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 57.7s
+  [17/24] CASE-20261228-0E654E | PB-008 | model=qwen2.5:3b | verdict=Suspicious (84%) | gt=FP_BENIGN | 67.9s
+  [18/24] CASE-20261228-8106B4 | PB-008 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 67.8s
+  [19/24] CASE-20261228-470278 | PB-007 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [20/24] CASE-20261228-A541DC | PB-008 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [21/24] CASE-20261228-B8281C | PB-008 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [22/24] CASE-20261228-88D77E | PB-008 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [23/24] CASE-20261228-EA98F1 | PB-007 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [24/24] CASE-20261228-D824EA | PB-008 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC01_windows_endpoint_B3_20261228T061311Z
+# Isolated Scenario Run Summary — `SC01_windows_endpoint` (B3)
+
+- **Timestamp (UTC):** `20261228T061311Z`
+- **Model / Endpoint:** `qwen2.5:3b` @ `https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `74` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `1729.7s`
+- **Research Snapshot Tag:** `SC01_windows_endpoint-B3-r1-20261228T061311Z`
+- **LLM Coverage (Fair Metric):** `14/24` (`58.3%`) · Fallback Excluded: `10`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `14` (TP=13, FP=1, TN=0, FN=0) |
+| Accuracy / Balanced Accuracy | `0.9286` / `0.5` |
+| Precision / Recall / F1 | `0.9286` / `1.0` / `0.963` |
+| Specificity (TNR) / FPR / FNR | `0.0` / `1.0` / `0.0` |
+| MCC / Macro-F1 | `—` / `0.4815` |
+| Brier (Raw → Final, Δ) | `0.0918` → `0.1062` (`-0.0145`) |
+| ECE (Raw → Final, Δ) | `0.1121` → `0.1507` (`-0.0386`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `6` (`0.4286`) · Helped `1` / Hurt `5` |
+| Mean Latency / Avg Tokens | `94349.2 ms` / `2079.6` |
+
+Traceback (most recent call last):
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 429, in <module>
+    main()
+    ~~~~^^
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 423, in main
+    run_all_scenarios(**common_kwargs)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 335, in run_all_scenarios
+    res = run_scenario(sid, **kwargs)
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 155, in run_scenario
+    http_json(
+    ~~~~~~~~~^
+        "POST",
+        ^^^^^^^
+    ...<2 lines>...
+        timeout=20.0,
+        ^^^^^^^^^^^^^
+    )
+    ^
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 49, in http_json
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+         ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 187, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 493, in open
+    response = meth(req, response)
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 602, in http_response
+    response = self.parent.error(
+        'http', request, response, code, msg, hdrs)
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 531, in error
+    return self._call_chain(*args)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 464, in _call_chain
+    result = func(*args)
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 611, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 502: Bad Gateway

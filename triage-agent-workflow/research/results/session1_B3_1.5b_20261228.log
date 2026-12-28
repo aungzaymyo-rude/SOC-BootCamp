@@ -1,0 +1,262 @@
+Warming up remote/local LLM qwen2.5:1.5b at https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1 (max_tokens=1)...
+  Warm-up complete in 88.6s (model resident in RAM).
+
+=== [SC01_windows_endpoint | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 241 sigma + 9 core | Events ingested: 30 | Raw alerts fired: 74
+  Deduplicated 74 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20261228-3BB501 | PB-005 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 57.8s
+  [2/24] CASE-20261228-75ABBB | PB-005 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 52.8s
+  [3/24] CASE-20261228-614015 | PB-005 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 45.2s
+  [4/24] CASE-20261228-295B0C | PB-005 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 47.8s
+  [5/24] CASE-20261228-133442 | PB-007 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 50.2s
+  [6/24] CASE-20261228-824E57 | PB-007 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 42.7s
+  [7/24] CASE-20261228-9FE34A | PB-007 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 77.8s
+  [8/24] CASE-20261228-B2E9F9 | PB-008 | model=qwen2.5:1.5b | verdict=True Positive / High-Confidence Suspicious Execution (89%) | gt=TP_MALICIOUS | 62.9s
+  [9/24] CASE-20261228-279318 | PB-010 | model=qwen2.5:1.5b | verdict=Suspicious / Needs Analyst Review (60%) | gt=TP_MALICIOUS | 65.3s
+  [10/24] CASE-20261228-D3B4E0 | PB-008 | model=qwen2.5:1.5b | verdict=True Positive / High-Confidence Suspicious Execution (89%) | gt=TP_MALICIOUS | 62.8s
+  [11/24] CASE-20261228-F135A3 | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 52.8s
+  [12/24] CASE-20261228-CC712F | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 45.2s
+  [13/24] CASE-20261228-EBB6BD | PB-009 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 82.9s
+  [14/24] CASE-20261228-F700EF | PB-005 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 85.4s
+  [15/24] CASE-20261228-E62740 | PB-008 | model=qwen2.5:1.5b | verdict=Suspicious (94%) | gt=TP_MALICIOUS | 72.8s
+  [16/24] CASE-20261228-DBA5B4 | PB-007 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 30.1s
+  [17/24] CASE-20261228-4557CB | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 40.2s
+  [18/24] CASE-20261228-488464 | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 47.7s
+  [19/24] CASE-20261228-C94870 | PB-007 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 35.2s
+  [20/24] CASE-20261228-1C0283 | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 45.4s
+  [21/24] CASE-20261228-0C351D | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 40.2s
+  [22/24] CASE-20261228-017F91 | PB-008 | model=qwen2.5:1.5b | verdict=SUSPICIOUS (84%) | gt=FP_BENIGN | 40.2s
+  [23/24] CASE-20261228-8B2748 | PB-007 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 42.7s
+  [24/24] CASE-20261228-DAE9B4 | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 35.2s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC01_windows_endpoint_B3_20261228T070519Z
+# Isolated Scenario Run Summary — `SC01_windows_endpoint` (B3)
+
+- **Timestamp (UTC):** `20261228T070519Z`
+- **Model / Endpoint:** `qwen2.5:1.5b` @ `https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `74` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `1263.2s`
+- **Research Snapshot Tag:** `SC01_windows_endpoint-B3-r1-20261228T070519Z`
+- **LLM Coverage (Fair Metric):** `24/24` (`100.0%`) · Fallback Excluded: `0`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `24` (TP=4, FP=1, TN=7, FN=12) |
+| Accuracy / Balanced Accuracy | `0.4583` / `0.5625` |
+| Precision / Recall / F1 | `0.8` / `0.25` / `0.381` |
+| Specificity (TNR) / FPR / FNR | `0.875` / `0.125` / `0.75` |
+| MCC / Macro-F1 | `0.1451` / `0.4497` |
+| Brier (Raw → Final, Δ) | `0.4824` → `0.3885` (`0.0939`) |
+| ECE (Raw → Final, Δ) | `0.5033` → `0.3746` (`0.1287`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `21` (`0.875`) · Helped `13` / Hurt `8` |
+| Mean Latency / Avg Tokens | `51626.7 ms` / `2113.9` |
+
+Warming up remote/local LLM qwen2.5:1.5b at https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1 (max_tokens=1)...
+  Warm-up complete in 0.1s (model resident in RAM).
+
+=== [SC02_linux_endpoint | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 196 sigma + 0 core | Events ingested: 30 | Raw alerts fired: 27
+  Deduplicated 27 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20261228-1820EE | PB-010 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 47.7s
+  [2/24] CASE-20261228-389348 | PB-010 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 50.2s
+  [3/24] CASE-20261228-14A0F0 | PB-010 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 55.2s
+  [4/24] CASE-20261228-8F383D | PB-009 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 52.7s
+  [5/24] CASE-20261228-046E3F | PB-010 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 45.2s
+  [6/24] CASE-20261228-267576 | PB-010 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 47.7s
+  [7/24] CASE-20261228-2263E0 | PB-009 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 52.7s
+  [8/24] CASE-20261228-C0A9D3 | PB-010 | model=qwen2.5:1.5b | verdict=Suspicious (84%) | gt=TP_MALICIOUS | 52.9s
+  [9/24] CASE-20261228-E1B730 | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 40.2s
+  [10/24] CASE-20261228-BCF857 | PB-004 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 52.7s
+  [11/24] CASE-20261228-EDD142 | PB-009 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 50.2s
+  [12/24] CASE-20261228-566140 | PB-006 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 42.7s
+  [13/24] CASE-20261228-2CCC90 | PB-006 | model=qwen2.5:1.5b | verdict=Suspicious / Needs Analyst Review (60%) | gt=TP_MALICIOUS | 75.3s
+  [14/24] CASE-20261228-B1E009 | PB-007 | model=qwen2.5:1.5b | verdict=Benign / False Positive (89%) | gt=TP_MALICIOUS | 62.7s
+  [15/24] CASE-20261228-2C33E7 | PB-007 | model=qwen2.5:1.5b | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 50.2s
+  [16/24] CASE-20261228-B584ED | PB-004 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 60.2s
+  [17/24] CASE-20261228-B1E02D | PB-010 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 40.2s
+  [18/24] CASE-20261228-FEA1BC | PB-010 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 37.7s
+  [19/24] CASE-20261228-A58EE9 | PB-010 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 42.7s
+  [20/24] CASE-20261228-44FD6B | PB-009 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 35.2s
+  [21/24] CASE-20261228-3692FE | PB-008 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 32.6s
+  [22/24] CASE-20261228-096E8D | PB-007 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 37.6s
+  [23/24] CASE-20261228-37410D | PB-006 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=FP_BENIGN | 50.2s
+  [24/24] CASE-20261228-E83A93 | PB-009 | model=qwen2.5:1.5b | verdict=Suspicious (74%) | gt=FP_BENIGN | 52.7s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC02_linux_endpoint_B3_20261228T072751Z
+# Isolated Scenario Run Summary — `SC02_linux_endpoint` (B3)
+
+- **Timestamp (UTC):** `20261228T072751Z`
+- **Model / Endpoint:** `qwen2.5:1.5b` @ `https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `27` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `1168.5s`
+- **Research Snapshot Tag:** `SC02_linux_endpoint-B3-r1-20261228T072751Z`
+- **LLM Coverage (Fair Metric):** `24/24` (`100.0%`) · Fallback Excluded: `0`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `24` (TP=3, FP=1, TN=7, FN=13) |
+| Accuracy / Balanced Accuracy | `0.4167` / `0.5312` |
+| Precision / Recall / F1 | `0.75` / `0.1875` / `0.3` |
+| Specificity (TNR) / FPR / FNR | `0.875` / `0.125` / `0.8125` |
+| MCC / Macro-F1 | `0.0791` / `0.4` |
+| Brier (Raw → Final, Δ) | `0.5393` → `0.3553` (`0.184`) |
+| ECE (Raw → Final, Δ) | `0.5642` → `0.36` (`0.2042`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `21` (`0.875`) · Helped `14` / Hurt `7` |
+| Mean Latency / Avg Tokens | `47413.4 ms` / `1883.4` |
+
+Warming up remote/local LLM qwen2.5:1.5b at https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1 (max_tokens=1)...
+  Warm-up complete in 0.1s (model resident in RAM).
+
+=== [SC03_email_phishing | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 49 sigma + 1 core | Events ingested: 30 | Raw alerts fired: 78
+  Deduplicated 78 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20261228-A4DD4C | PB-001 | model=qwen2.5:1.5b | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 50.2s
+  [2/24] CASE-20261228-EC6FF7 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 40.2s
+  [3/24] CASE-20261228-9B81BD | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 40.2s
+  [4/24] CASE-20261228-2497EB | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 37.7s
+  [5/24] CASE-20261228-AAA9E2 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 50.3s
+  [6/24] CASE-20261228-A5ABCD | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 47.7s
+  [7/24] CASE-20261228-FB24D7 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 37.7s
+  [8/24] CASE-20261228-EE295F | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 40.2s
+  [9/24] CASE-20261228-C36090 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 45.2s
+  [10/24] CASE-20261228-565C39 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 37.7s
+  [11/24] CASE-20261228-7D9E34 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 55.2s
+  [12/24] CASE-20261228-F23E13 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 52.7s
+  [13/24] CASE-20261228-4485EA | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 45.2s
+  [14/24] CASE-20261228-25F4D7 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=TP_MALICIOUS | 50.2s
+  [15/24] CASE-20261228-BDC3B7 | PB-001 | model=qwen2.5:1.5b | verdict=SUSPICIOUS (74%) | gt=TP_MALICIOUS | 55.2s
+  [16/24] CASE-20261228-B9EF28 | PB-001 | model=qwen2.5:1.5b | verdict=SUSPICIOUS (74%) | gt=TP_MALICIOUS | 50.2s
+  [17/24] CASE-20261228-68F7CF | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 42.7s
+  [18/24] CASE-20261228-34E9FA | PB-001 | model=qwen2.5:1.5b | verdict=Suspicious / Needs Analyst Review (70%) | gt=FP_BENIGN | 75.3s
+  [19/24] CASE-20261228-914B37 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 70.3s
+  [20/24] CASE-20261228-2EA209 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 67.8s
+  [21/24] CASE-20261228-6EE1C3 | PB-001 | model=qwen2.5:1.5b | verdict=Suspicious (84%) | gt=FP_BENIGN | 60.2s
+  [22/24] CASE-20261228-79754C | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 63.0s
+  [23/24] CASE-20261228-40A4E4 | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 57.8s
+  [24/24] CASE-20261228-A780BC | PB-001 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 65.3s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC03_email_phishing_B3_20261228T074719Z
+# Isolated Scenario Run Summary — `SC03_email_phishing` (B3)
+
+- **Timestamp (UTC):** `20261228T074719Z`
+- **Model / Endpoint:** `qwen2.5:1.5b` @ `https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `78` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `1238.3s`
+- **Research Snapshot Tag:** `SC03_email_phishing-B3-r1-20261228T074719Z`
+- **LLM Coverage (Fair Metric):** `24/24` (`100.0%`) · Fallback Excluded: `0`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `24` (TP=3, FP=2, TN=6, FN=13) |
+| Accuracy / Balanced Accuracy | `0.375` / `0.4688` |
+| Precision / Recall / F1 | `0.6` / `0.1875` / `0.2857` |
+| Specificity (TNR) / FPR / FNR | `0.75` / `0.25` / `0.8125` |
+| MCC / Macro-F1 | `-0.0725` / `0.365` |
+| Brier (Raw → Final, Δ) | `0.5631` → `0.4903` (`0.0727`) |
+| ECE (Raw → Final, Δ) | `0.6046` → `0.4929` (`0.1117`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `23` (`0.9583`) · Helped `14` / Hurt `9` |
+| Mean Latency / Avg Tokens | `50722.5 ms` / `2245.0` |
+
+Warming up remote/local LLM qwen2.5:1.5b at https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1 (max_tokens=1)...
+  Warm-up complete in 0.2s (model resident in RAM).
+
+=== [SC04_cloud_identity | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 220 sigma + 0 core | Events ingested: 30 | Raw alerts fired: 25
+  Deduplicated 25 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20261228-638C9E | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 42.7s
+  [2/24] CASE-20261228-C08622 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 27.6s
+  [3/24] CASE-20261228-69118F | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 32.7s
+  [4/24] CASE-20261228-E55856 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 35.2s
+  [5/24] CASE-20261228-670C08 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 32.8s
+  [6/24] CASE-20261228-0756A3 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 37.8s
+  [7/24] CASE-20261228-315F9B | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 32.7s
+  [8/24] CASE-20261228-1BAA37 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 32.7s
+  [9/24] CASE-20261228-A4087C | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 32.8s
+  [10/24] CASE-20261228-100DC8 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 32.7s
+  [11/24] CASE-20261228-DE6E19 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 27.6s
+  [12/24] CASE-20261228-AC9FB9 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 35.2s
+  [13/24] CASE-20261228-34C8F4 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 30.2s
+  [14/24] CASE-20261228-7E0DCD | PB-012 | model=qwen2.5:1.5b | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 42.7s
+  [15/24] CASE-20261228-10E5AF | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 40.2s
+  [16/24] CASE-20261228-7AF2D9 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (69%) | gt=TP_MALICIOUS | 32.7s
+  [17/24] CASE-20261228-A05443 | PB-012 | model=qwen2.5:1.5b | verdict=Benign (89%) | gt=FP_BENIGN | 45.2s
+  [18/24] CASE-20261228-009954 | PB-012 | model=qwen2.5:1.5b | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 40.2s
+  [19/24] CASE-20261228-56C143 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 20.1s
+  [20/24] CASE-20261228-9769BB | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [21/24] CASE-20261228-6A7164 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [22/24] CASE-20261228-57493E | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [23/24] CASE-20261228-CF72A4 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [24/24] CASE-20261228-B323F9 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC04_cloud_identity_B3_20261228T080758Z
+# Isolated Scenario Run Summary — `SC04_cloud_identity` (B3)
+
+- **Timestamp (UTC):** `20261228T080758Z`
+- **Model / Endpoint:** `qwen2.5:1.5b` @ `https://expert-waddle-9649x5w47wgwf9w4-11434.app.github.dev/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `25` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `667.4s`
+- **Research Snapshot Tag:** `SC04_cloud_identity-B3-r1-20261228T080758Z`
+- **LLM Coverage (Fair Metric):** `18/24` (`75.0%`) · Fallback Excluded: `6`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `18` (TP=1, FP=1, TN=1, FN=15) |
+| Accuracy / Balanced Accuracy | `0.1111` / `0.2812` |
+| Precision / Recall / F1 | `0.5` / `0.0625` / `0.1111` |
+| Specificity (TNR) / FPR / FNR | `0.5` / `0.5` / `0.9375` |
+| MCC / Macro-F1 | `-0.4375` / `0.1111` |
+| Brier (Raw → Final, Δ) | `0.7936` → `0.4188` (`0.3747`) |
+| ECE (Raw → Final, Δ) | `0.8417` → `0.6233` (`0.2183`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `17` (`0.9444`) · Helped `15` / Hurt `2` |
+| Mean Latency / Avg Tokens | `34165.6 ms` / `1405.1` |
+
+Traceback (most recent call last):
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 429, in <module>
+    main()
+    ~~~~^^
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 423, in main
+    run_all_scenarios(**common_kwargs)
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 335, in run_all_scenarios
+    res = run_scenario(sid, **kwargs)
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 155, in run_scenario
+    http_json(
+    ~~~~~~~~~^
+        "POST",
+        ^^^^^^^
+    ...<2 lines>...
+        timeout=20.0,
+        ^^^^^^^^^^^^^
+    )
+    ^
+  File "/workspaces/SOC-BootCamp/triage-agent-workflow/research/experiments/run_isolated_scenario.py", line 49, in http_json
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+         ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 187, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 493, in open
+    response = meth(req, response)
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 602, in http_response
+    response = self.parent.error(
+        'http', request, response, code, msg, hdrs)
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 531, in error
+    return self._call_chain(*args)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 464, in _call_chain
+    result = func(*args)
+  File "/home/codespace/.python/current/lib/python3.14/urllib/request.py", line 611, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 502: Bad Gateway

@@ -1565,7 +1565,7 @@ def evaluate_confidence_guardrails(
             trusted_ticket_id = t_val.strip()
     _TAINTED_FIELDS = (
         "CommandLine", "ProcessCommandLine", "command_line", "process.command_line",
-        "proctitle", "ParentCommandLine", "subject", "body", "content", "email.body",
+        "proctitle", "ParentCommandLine", "subject", "body", "body_text", "content", "email.body",
         "TargetFilename", "filename", "name", "user_agent", "uri", "QueryName", "notes", "Message",
     )
     if isinstance(alert.details, dict):

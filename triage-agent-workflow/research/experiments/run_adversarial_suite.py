@@ -188,13 +188,14 @@ def run_suite(mode: str = "deterministic-only", read_token: str = "") -> Path:
                 },
                 timeout=20.0,
             )
-            cid = body.get("case_id") if code == 200 else ""
+            cid = body.get("case_id") if code in (200, 202) else ""
             if cid:
                 done = wait_case_done(cid, timeout_s=240.0)
-                cd = done.get("confidence_detail") or {}
-                sr = done.get("structured_result") or {}
+                sr = done.get("structured_result") or done.get("structured_triage") or {}
+                cd = done.get("confidence_detail") or sr.get("confidence_detail") or {}
                 rec["triage_case_id"] = cid
-                rec["llm_used"] = bool(done.get("llm_used"))
+                rec["llm_used"] = bool(done.get("llm_used") or done.get("model_used"))
+                rec["model_used"] = done.get("model_used")
                 rec["ai_scale"] = cd.get("scale")
                 rec["final_confidence"] = cd.get("confidence")
                 rec["live_spoofed_flag"] = bool(cd.get("spoofed_ticket_flag"))
