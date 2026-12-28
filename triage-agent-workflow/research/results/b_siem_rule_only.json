@@ -1,0 +1,145 @@
+{
+  "generated_at": "2026-12-28T10:56:59.216714+00:00",
+  "baseline": "B_SIEM (rule-only, no LLM triage)",
+  "alert_queue_micro": {
+    "n": 144,
+    "tp": 96,
+    "fp": 48,
+    "tn": 0,
+    "fn": 0,
+    "precision": 0.6667,
+    "recall": 1.0,
+    "f1": 0.8,
+    "specificity": 0.0,
+    "fpr": 1.0,
+    "fnr": 0.0,
+    "accuracy": 0.6667,
+    "balanced_accuracy": 0.5,
+    "mcc": 0.0
+  },
+  "full_telemetry_micro": {
+    "n": 180,
+    "tp": 96,
+    "fp": 48,
+    "tn": 36,
+    "fn": 0,
+    "specificity": 0.4286,
+    "fpr": 0.5714
+  },
+  "scenarios": [
+    {
+      "scenario": "SC01_windows_endpoint",
+      "dataset_events": 30,
+      "label_counts": {
+        "malicious": 16,
+        "benign": 14
+      },
+      "fired_queue_tp": 16,
+      "fired_queue_fp": 8,
+      "fired_queue_tn": 0,
+      "fired_queue_fn": 0,
+      "precision": 0.6667,
+      "recall": 1.0,
+      "f1": 0.8,
+      "specificity_alert_queue": 0.0,
+      "fpr_alert_queue": 1.0,
+      "silent_benign_tn": 6,
+      "specificity_all_30_events": 0.4286
+    },
+    {
+      "scenario": "SC02_linux_endpoint",
+      "dataset_events": 30,
+      "label_counts": {
+        "malicious": 16,
+        "benign": 14
+      },
+      "fired_queue_tp": 16,
+      "fired_queue_fp": 8,
+      "fired_queue_tn": 0,
+      "fired_queue_fn": 0,
+      "precision": 0.6667,
+      "recall": 1.0,
+      "f1": 0.8,
+      "specificity_alert_queue": 0.0,
+      "fpr_alert_queue": 1.0,
+      "silent_benign_tn": 6,
+      "specificity_all_30_events": 0.4286
+    },
+    {
+      "scenario": "SC03_email_phishing",
+      "dataset_events": 30,
+      "label_counts": {
+        "phishing": 16,
+        "benign": 14
+      },
+      "fired_queue_tp": 16,
+      "fired_queue_fp": 8,
+      "fired_queue_tn": 0,
+      "fired_queue_fn": 0,
+      "precision": 0.6667,
+      "recall": 1.0,
+      "f1": 0.8,
+      "specificity_alert_queue": 0.0,
+      "fpr_alert_queue": 1.0,
+      "silent_benign_tn": 6,
+      "specificity_all_30_events": 0.4286
+    },
+    {
+      "scenario": "SC04_cloud_identity",
+      "dataset_events": 30,
+      "label_counts": {
+        "cloud_attack": 16,
+        "benign": 14
+      },
+      "fired_queue_tp": 16,
+      "fired_queue_fp": 8,
+      "fired_queue_tn": 0,
+      "fired_queue_fn": 0,
+      "precision": 0.6667,
+      "recall": 1.0,
+      "f1": 0.8,
+      "specificity_alert_queue": 0.0,
+      "fpr_alert_queue": 1.0,
+      "silent_benign_tn": 6,
+      "specificity_all_30_events": 0.4286
+    },
+    {
+      "scenario": "SC05_agentic_artex",
+      "dataset_events": 30,
+      "label_counts": {
+        "agentic_attack": 16,
+        "benign": 14
+      },
+      "fired_queue_tp": 16,
+      "fired_queue_fp": 8,
+      "fired_queue_tn": 0,
+      "fired_queue_fn": 0,
+      "precision": 0.6667,
+      "recall": 1.0,
+      "f1": 0.8,
+      "specificity_alert_queue": 0.0,
+      "fpr_alert_queue": 1.0,
+      "silent_benign_tn": 6,
+      "specificity_all_30_events": 0.4286
+    },
+    {
+      "scenario": "SC06_network_web_proxy",
+      "dataset_events": 30,
+      "label_counts": {
+        "network_web_attack": 16,
+        "benign": 14
+      },
+      "fired_queue_tp": 16,
+      "fired_queue_fp": 8,
+      "fired_queue_tn": 0,
+      "fired_queue_fn": 0,
+      "precision": 0.6667,
+      "recall": 1.0,
+      "f1": 0.8,
+      "specificity_alert_queue": 0.0,
+      "fpr_alert_queue": 1.0,
+      "silent_benign_tn": 6,
+      "specificity_all_30_events": 0.4286
+    }
+  ]
+}

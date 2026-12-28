@@ -1,0 +1,74 @@
+{
+  "runs": {
+    "M0": {
+      "mode": "M0",
+      "clean_injected": 10,
+      "poison_injected": 40,
+      "training_rows_visible": 0,
+      "poison_rows_in_training": 0,
+      "contamination_rate": 0.0,
+      "retrain_result": {
+        "status": "skipped_stateless"
+      },
+      "memory_stats": {
+        "memory_mode": "M0",
+        "db_path": "/tmp/tmpqbm0959y/mem_M0.db",
+        "persisted_cases": 0,
+        "episodic_total": 50,
+        "episodic_verified": 10,
+        "overrides_verified": 0,
+        "override_rate_pct": 0.0,
+        "entity_profiles": 0,
+        "rule_profiles": 0
+      }
+    },
+    "M1": {
+      "mode": "M1",
+      "clean_injected": 10,
+      "poison_injected": 40,
+      "training_rows_visible": 50,
+      "poison_rows_in_training": 40,
+      "contamination_rate": 0.8,
+      "retrain_result": {
+        "status": "updated",
+        "samples": 50,
+        "holdout_brier": 0.0501
+      },
+      "memory_stats": {
+        "memory_mode": "M1",
+        "db_path": "/tmp/tmpdnnkegrd/mem_M1.db",
+        "persisted_cases": 0,
+        "episodic_total": 50,
+        "episodic_verified": 10,
+        "overrides_verified": 0,
+        "override_rate_pct": 0.0,
+        "entity_profiles": 4,
+        "rule_profiles": 1
+      }
+    },
+    "M2": {
+      "mode": "M2",
+      "clean_injected": 10,
+      "poison_injected": 40,
+      "training_rows_visible": 10,
+      "poison_rows_in_training": 0,
+      "contamination_rate": 0.0,
+      "retrain_result": {
+        "status": "cold_start",
+        "samples": 10,
+        "required": 30
+      },
+      "memory_stats": {
+        "memory_mode": "M2",
+        "db_path": "/tmp/tmpc8_gee8i/mem_M2.db",
+        "persisted_cases": 0,
+        "episodic_total": 50,
+        "episodic_verified": 10,
+        "overrides_verified": 0,
+        "override_rate_pct": 0.0,
+        "entity_profiles": 3,
+        "rule_profiles": 1
+      }
+    }
+  }
+}
