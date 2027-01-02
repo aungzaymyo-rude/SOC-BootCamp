@@ -213,7 +213,7 @@ def run_scenario(
             if not cid:
                 print(f"  [{idx}/{len(active_alerts)}] SKIP: no case_id returned for {aid}")
                 continue
-            done = wait_case_done(cid, timeout_s=240.0)
+            done = wait_case_done(cid, timeout_s=420.0)
             elapsed = round(time.monotonic() - t0, 1)
             sr = done.get("structured_result") or {}
             cd = done.get("confidence_detail") or {}

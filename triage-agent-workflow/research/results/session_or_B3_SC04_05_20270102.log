@@ -1,0 +1,17 @@
+
+=== [SC04_cloud_identity | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 220 sigma + 0 core | Events ingested: 30 | Raw alerts fired: 25
+  Deduplicated 25 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20270102-1A8E30 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (78%) | gt=TP_MALICIOUS | 148.2s
+  [2/24] CASE-20270102-45B25D | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (78%) | gt=TP_MALICIOUS | 148.2s
+  [3/24] CASE-20270102-65DFAA | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (70%) | gt=TP_MALICIOUS | 115.6s
+  [4/24] CASE-20270102-2D74AC | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (80%) | gt=TP_MALICIOUS | 90.4s
+  [5/24] CASE-20270102-47CB0C | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (65%) | gt=TP_MALICIOUS | 75.3s
+  [6/24] CASE-20270102-955CE0 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (68%) | gt=TP_MALICIOUS | 90.5s
+  [7/24] CASE-20270102-B912C8 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (65%) | gt=TP_MALICIOUS | 125.5s
+  [8/24] CASE-20270102-4BEDFD | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (78%) | gt=TP_MALICIOUS | 168.3s
+  [9/24] CASE-20270102-629B65 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (65%) | gt=TP_MALICIOUS | 170.7s
+  [10/24] CASE-20270102-0BD651 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (63%) | gt=TP_MALICIOUS | 133.1s
+  [11/24] CASE-20270102-30C402 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (65%) | gt=TP_MALICIOUS | 185.8s
+  [12/24] CASE-20270102-5EC22F | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (45%) | gt=TP_MALICIOUS | 90.4s

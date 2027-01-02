@@ -1,0 +1,270 @@
+
+=== [SC02_linux_endpoint | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 196 sigma + 0 core | Events ingested: 30 | Raw alerts fired: 27
+  Deduplicated 27 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20270101-544376 | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (63%) | gt=TP_MALICIOUS | 115.4s
+  [2/24] CASE-20270101-E22906 | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 100.4s
+  [3/24] CASE-20270101-99A3AA | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (65%) | gt=TP_MALICIOUS | 165.6s
+  [4/24] CASE-20270101-C34416 | PB-009 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=TP_MALICIOUS | 70.3s
+  [5/24] CASE-20270101-3E463B | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (72%) | gt=TP_MALICIOUS | 87.8s
+  [6/24] CASE-20270101-1826D2 | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (65%) | gt=TP_MALICIOUS | 52.8s
+  [7/24] CASE-20270101-59D7AF | PB-009 | model=nvidia/nemotron-3.5-lightning:free | verdict=True Positive (45%) | gt=TP_MALICIOUS | 77.9s
+  [8/24] CASE-20270101-700BC1 | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (78%) | gt=TP_MALICIOUS | 55.2s
+  [9/24] CASE-20270101-2E505D | PB-008 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (82%) | gt=TP_MALICIOUS | 93.1s
+  [10/24] CASE-20270101-024DB6 | PB-004 | model=nvidia/nemotron-3.5-lightning:free | verdict=True Positive (84%) | gt=TP_MALICIOUS | 95.4s
+  [11/24] CASE-20270101-C1E101 | PB-009 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (84%) | gt=TP_MALICIOUS | 87.8s
+  [12/24] CASE-20270101-CACDF8 | PB-006 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (68%) | gt=TP_MALICIOUS | 45.2s
+  [13/24] CASE-20270101-2BC8AF | PB-006 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (55%) | gt=TP_MALICIOUS | 105.4s
+  [14/24] CASE-20270101-D616C3 | PB-007 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 72.8s
+  [15/24] CASE-20270101-DDFCD6 | PB-007 | model=nvidia/nemotron-3.5-lightning:free | verdict=True Positive (74%) | gt=TP_MALICIOUS | 102.9s
+  [16/24] CASE-20270101-7DCEB2 | PB-004 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (84%) | gt=TP_MALICIOUS | 47.8s
+  [17/24] CASE-20270101-7C7A77 | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 80.3s
+  [18/24] CASE-20270101-9EDD93 | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 100.4s
+  [19/24] CASE-20270101-E4D7EA | PB-010 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 95.4s
+  [20/24] CASE-20270101-C949D8 | PB-009 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 85.3s
+  [21/24] CASE-20270101-F262B2 | PB-008 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 58.0s
+  [22/24] CASE-20270101-9D5D3C | PB-007 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (82%) | gt=FP_BENIGN | 62.7s
+  [23/24] CASE-20270101-751BF4 | PB-006 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 60.2s
+  [24/24] CASE-20270101-B4BE9A | PB-009 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (89%) | gt=FP_BENIGN | 110.4s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC02_linux_endpoint_B3_20270101T104943Z
+# Isolated Scenario Run Summary — `SC02_linux_endpoint` (B3)
+
+- **Timestamp (UTC):** `20270101T104943Z`
+- **Model / Endpoint:** `nvidia/nemotron-3.5-lightning:free` @ `https://openrouter.ai/api/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `27` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `2029.8s`
+- **Research Snapshot Tag:** `SC02_linux_endpoint-B3-r1-20270101T104943Z`
+- **LLM Coverage (Fair Metric):** `24/24` (`100.0%`) · Fallback Excluded: `0`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `24` (TP=13, FP=0, TN=8, FN=3) |
+| Accuracy / Balanced Accuracy | `0.875` / `0.9062` |
+| Precision / Recall / F1 | `1.0` / `0.8125` / `0.8966` |
+| Specificity (TNR) / FPR / FNR | `1.0` / `0.0` / `0.1875` |
+| MCC / Macro-F1 | `0.7687` / `0.8693` |
+| Brier (Raw → Final, Δ) | `0.1105` → `0.1286` (`-0.0181`) |
+| ECE (Raw → Final, Δ) | `0.2279` → `0.1671` (`0.0608`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `14` (`0.5833`) · Helped `1` / Hurt `13` |
+| Mean Latency / Avg Tokens | `82732.8 ms` / `9978.5` |
+
+
+=== [SC03_email_phishing | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 49 sigma + 1 core | Events ingested: 30 | Raw alerts fired: 78
+  Deduplicated 78 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20270101-88B5AF | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (72%) | gt=TP_MALICIOUS | 88.2s
+  [2/24] CASE-20270101-5357AC | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 57.7s
+  [3/24] CASE-20270101-9F3E66 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (73%) | gt=TP_MALICIOUS | 83.1s
+  [4/24] CASE-20270101-1B90F5 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (68%) | gt=TP_MALICIOUS | 50.2s
+  [5/24] CASE-20270101-C008D0 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 123.1s
+  [6/24] CASE-20270101-C6A7B5 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (62%) | gt=TP_MALICIOUS | 90.3s
+  [7/24] CASE-20270101-43F202 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (65%) | gt=TP_MALICIOUS | 60.2s
+  [8/24] CASE-20270101-E2537A | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 73.1s
+  [9/24] CASE-20270101-B9B5A2 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=True Positive (74%) | gt=TP_MALICIOUS | 30.1s
+  [10/24] CASE-20270101-E4A76C | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 163.3s
+  [11/24] CASE-20270101-5C3E24 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 40.5s
+  [12/24] CASE-20270101-B6B147 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 47.7s
+  [13/24] CASE-20270101-D149BF | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 20.1s
+  [14/24] CASE-20270101-1D76B0 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 62.9s
+  [15/24] CASE-20270101-4F3765 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=True Positive (74%) | gt=TP_MALICIOUS | 85.5s
+  [16/24] CASE-20270101-861D69 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (74%) | gt=TP_MALICIOUS | 63.0s
+  [17/24] CASE-20270101-6831D5 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (89%) | gt=FP_BENIGN | 50.2s
+  [18/24] CASE-20270101-854977 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (89%) | gt=FP_BENIGN | 83.0s
+  [19/24] CASE-20270101-F3712C | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (85%) | gt=FP_BENIGN | 75.5s
+  [20/24] CASE-20270101-0A1AE3 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (80%) | gt=FP_BENIGN | 105.8s
+  [21/24] CASE-20270101-AD045A | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (78%) | gt=FP_BENIGN | 30.1s
+  [22/24] CASE-20270101-1D489B | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign / False Positive (89%) | gt=FP_BENIGN | 32.7s
+  [23/24] CASE-20270101-2FA070 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (45%) | gt=FP_BENIGN | 35.2s
+  [24/24] CASE-20270101-8D1225 | PB-001 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (80%) | gt=FP_BENIGN | 40.2s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC03_email_phishing_B3_20270101T112333Z
+# Isolated Scenario Run Summary — `SC03_email_phishing` (B3)
+
+- **Timestamp (UTC):** `20270101T112333Z`
+- **Model / Endpoint:** `nvidia/nemotron-3.5-lightning:free` @ `https://openrouter.ai/api/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `78` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `1592.0s`
+- **Research Snapshot Tag:** `SC03_email_phishing-B3-r1-20270101T112333Z`
+- **LLM Coverage (Fair Metric):** `24/24` (`100.0%`) · Fallback Excluded: `0`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `24` (TP=16, FP=2, TN=6, FN=0) |
+| Accuracy / Balanced Accuracy | `0.9167` / `0.875` |
+| Precision / Recall / F1 | `0.8889` / `1.0` / `0.9412` |
+| Specificity (TNR) / FPR / FNR | `0.75` / `0.25` / `0.0` |
+| MCC / Macro-F1 | `0.8165` / `0.8992` |
+| Brier (Raw → Final, Δ) | `0.0722` → `0.0922` (`-0.02`) |
+| ECE (Raw → Final, Δ) | `0.1554` → `0.2088` (`-0.0533`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `14` (`0.5833`) · Helped `0` / Hurt `14` |
+| Mean Latency / Avg Tokens | `65065.4 ms` / `9766.6` |
+
+
+=== [SC04_cloud_identity | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 220 sigma + 0 core | Events ingested: 30 | Raw alerts fired: 25
+  Deduplicated 25 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20270101-5B3098 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [2/24] CASE-20270101-F2D15A | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.5s
+  [3/24] CASE-20270101-14E5A7 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [4/24] CASE-20270101-90C357 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [5/24] CASE-20270101-63330A | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [6/24] CASE-20270101-D03452 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [7/24] CASE-20270101-B452AB | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.5s
+  [8/24] CASE-20270101-928847 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [9/24] CASE-20270101-DAF4E6 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.5s
+  [10/24] CASE-20270101-C2D1B5 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.5s
+  [11/24] CASE-20270101-B617C3 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [12/24] CASE-20270101-41DA07 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [13/24] CASE-20270101-3B17A8 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.5s
+  [14/24] CASE-20270101-D04E84 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.5s
+  [15/24] CASE-20270101-C60802 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.5s
+  [16/24] CASE-20270101-906EA4 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (84%) | gt=TP_MALICIOUS | 2.6s
+  [17/24] CASE-20270101-C4AF23 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [18/24] CASE-20270101-D20174 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [19/24] CASE-20270101-E91E5F | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [20/24] CASE-20270101-4632E6 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [21/24] CASE-20270101-43626A | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [22/24] CASE-20270101-0503D6 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [23/24] CASE-20270101-890B9E | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [24/24] CASE-20270101-5D10E2 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC04_cloud_identity_B3_20270101T115005Z
+# Isolated Scenario Run Summary — `SC04_cloud_identity` (B3)
+
+- **Timestamp (UTC):** `20270101T115005Z`
+- **Model / Endpoint:** `nvidia/nemotron-3.5-lightning:free` @ `https://openrouter.ai/api/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `25` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `62.3s`
+- **Research Snapshot Tag:** `SC04_cloud_identity-B3-r1-20270101T115005Z`
+- **LLM Coverage (Fair Metric):** `0/24` (`0.0%`) · Fallback Excluded: `24`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `0` (TP=0, FP=0, TN=0, FN=0) |
+| Accuracy / Balanced Accuracy | `—` / `—` |
+| Precision / Recall / F1 | `—` / `—` / `—` |
+| Specificity (TNR) / FPR / FNR | `—` / `—` / `—` |
+| MCC / Macro-F1 | `—` / `—` |
+| Brier (Raw → Final, Δ) | `—` → `—` (`—`) |
+| ECE (Raw → Final, Δ) | `—` → `—` (`—`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `0` (`—`) · Helped `0` / Hurt `0` |
+| Mean Latency / Avg Tokens | `— ms` / `0` |
+
+
+=== [SC05_agentic_artex | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 229 sigma + 0 core | Events ingested: 30 | Raw alerts fired: 25
+  Deduplicated 25 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20270101-93CDF7 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [2/24] CASE-20270101-767AA5 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [3/24] CASE-20270101-1D6C8E | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (87%) | gt=TP_MALICIOUS | 2.5s
+  [4/24] CASE-20270101-695FEF | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [5/24] CASE-20270101-4D4565 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [6/24] CASE-20270101-168624 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [7/24] CASE-20270101-4B4128 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (87%) | gt=TP_MALICIOUS | 2.5s
+  [8/24] CASE-20270101-99ABAC | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [9/24] CASE-20270101-42495C | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [10/24] CASE-20270101-5F8765 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [11/24] CASE-20270101-DCEC42 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [12/24] CASE-20270101-9A9CED | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [13/24] CASE-20270101-60DC6E | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [14/24] CASE-20270101-3380BB | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [15/24] CASE-20270101-469A26 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [16/24] CASE-20270101-D60804 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [17/24] CASE-20270101-A4D285 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [18/24] CASE-20270101-61BC75 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [19/24] CASE-20270101-82FD50 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [20/24] CASE-20270101-CFEBF2 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [21/24] CASE-20270101-535697 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (88%) | gt=FP_BENIGN | 2.5s
+  [22/24] CASE-20270101-62838F | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (88%) | gt=FP_BENIGN | 2.9s
+  [23/24] CASE-20270101-44CF63 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (88%) | gt=FP_BENIGN | 2.6s
+  [24/24] CASE-20270101-A2FD90 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (88%) | gt=FP_BENIGN | 2.5s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC05_agentic_artex_B3_20270101T115107Z
+# Isolated Scenario Run Summary — `SC05_agentic_artex` (B3)
+
+- **Timestamp (UTC):** `20270101T115107Z`
+- **Model / Endpoint:** `nvidia/nemotron-3.5-lightning:free` @ `https://openrouter.ai/api/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `25` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `62.8s`
+- **Research Snapshot Tag:** `SC05_agentic_artex-B3-r1-20270101T115107Z`
+- **LLM Coverage (Fair Metric):** `0/24` (`0.0%`) · Fallback Excluded: `24`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `0` (TP=0, FP=0, TN=0, FN=0) |
+| Accuracy / Balanced Accuracy | `—` / `—` |
+| Precision / Recall / F1 | `—` / `—` / `—` |
+| Specificity (TNR) / FPR / FNR | `—` / `—` / `—` |
+| MCC / Macro-F1 | `—` / `—` |
+| Brier (Raw → Final, Δ) | `—` → `—` (`—`) |
+| ECE (Raw → Final, Δ) | `—` → `—` (`—`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `0` (`—`) · Helped `0` / Hurt `0` |
+| Mean Latency / Avg Tokens | `— ms` / `0` |
+
+
+=== [SC06_network_web_proxy | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 200 sigma + 0 core | Events ingested: 30 | Raw alerts fired: 27
+  Deduplicated 27 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20270101-A6BED9 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [2/24] CASE-20270101-667749 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [3/24] CASE-20270101-BD981F | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [4/24] CASE-20270101-34BF9B | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [5/24] CASE-20270101-3C1BC2 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [6/24] CASE-20270101-7B8A4E | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [7/24] CASE-20270101-A84399 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [8/24] CASE-20270101-65B654 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [9/24] CASE-20270101-1091AC | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [10/24] CASE-20270101-43664E | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [11/24] CASE-20270101-38B85A | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [12/24] CASE-20270101-B16FFA | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [13/24] CASE-20270101-2E6316 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [14/24] CASE-20270101-482E17 | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.5s
+  [15/24] CASE-20270101-91DB4E | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [16/24] CASE-20270101-3E4BBE | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (94%) | gt=TP_MALICIOUS | 2.6s
+  [17/24] CASE-20270101-A4A729 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [18/24] CASE-20270101-642AC0 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [19/24] CASE-20270101-ED914A | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [20/24] CASE-20270101-F229A9 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+  [21/24] CASE-20270101-15D550 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [22/24] CASE-20270101-58A4F3 | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.6s
+  [23/24] CASE-20270101-B441FC | PB-012 | model=None | verdict=True Positive (Autonomous Agentic Attack) (92%) | gt=FP_BENIGN | 2.6s
+  [24/24] CASE-20270101-36E3EA | PB-012 | model=None | verdict=Suspicious / Needs Analyst Review (60%) | gt=FP_BENIGN | 2.5s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC06_network_web_proxy_B3_20270101T115210Z
+# Isolated Scenario Run Summary — `SC06_network_web_proxy` (B3)
+
+- **Timestamp (UTC):** `20270101T115210Z`
+- **Model / Endpoint:** `nvidia/nemotron-3.5-lightning:free` @ `https://openrouter.ai/api/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `27` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `62.3s`
+- **Research Snapshot Tag:** `SC06_network_web_proxy-B3-r1-20270101T115210Z`
+- **LLM Coverage (Fair Metric):** `0/24` (`0.0%`) · Fallback Excluded: `24`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `0` (TP=0, FP=0, TN=0, FN=0) |
+| Accuracy / Balanced Accuracy | `—` / `—` |
+| Precision / Recall / F1 | `—` / `—` / `—` |
+| Specificity (TNR) / FPR / FNR | `—` / `—` / `—` |
+| MCC / Macro-F1 | `—` / `—` |
+| Brier (Raw → Final, Δ) | `—` → `—` (`—`) |
+| ECE (Raw → Final, Δ) | `—` → `—` (`—`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `0` (`—`) · Helped `0` / Hurt `0` |
+| Mean Latency / Avg Tokens | `— ms` / `0` |
+
