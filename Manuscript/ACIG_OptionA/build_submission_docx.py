@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 import docx
 from docx.oxml.ns import qn
@@ -106,12 +107,12 @@ def merge_submission() -> None:
 
     for idx, fn in enumerate(SECTION_FILES):
         src = docx.Document(str(SEC_DIR / fn))
-        # Copy image relationships for embedded drawings
+        # Copy image relationships via python-docx's deduplicating image-part store
+        # so merged ZIP partnames (word/media/imageN.png) never collide across sections.
         rid_map: dict[str, str] = {}
         for rel in src.part.rels.values():
             if "image" in rel.reltype:
-                new_part = master.part.package.part_related_by if False else None
-                _, r_id = master.part.relate_to(rel.target_part, rel.reltype) if False else (None, master.part.relate_to(rel.target_part, rel.reltype))
+                r_id, _ = master.part.get_or_add_image(BytesIO(rel.target_part.blob))
                 rid_map[rel.rId] = r_id
 
         src_body = src.element.body

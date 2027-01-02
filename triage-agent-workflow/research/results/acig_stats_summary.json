@@ -1,75 +1,77 @@
 {
-  "generated_at": "2027-01-01T12:21:29.328775+00:00",
+  "generated_at": "2027-01-02T11:25:03.625619+00:00",
   "nemotron_b3_completed_scenarios": [
     "SC01_windows_endpoint",
     "SC02_linux_endpoint",
-    "SC03_email_phishing"
+    "SC03_email_phishing",
+    "SC04_cloud_identity",
+    "SC05_agentic_artex"
   ],
   "nemotron_b3": {
     "metrics": {
-      "n": 72,
-      "tp": 43,
+      "n": 120,
+      "tp": 74,
       "fp": 2,
-      "tn": 22,
-      "fn": 5,
-      "precision": 0.9556,
-      "recall": 0.8958,
-      "f1": 0.9247,
-      "specificity": 0.9167,
-      "mcc": 0.7912,
-      "raw_brier": 0.0853,
-      "final_brier": 0.1067,
-      "raw_ece": 0.0944,
-      "final_ece": 0.1725
+      "tn": 38,
+      "fn": 6,
+      "precision": 0.9737,
+      "recall": 0.925,
+      "f1": 0.9487,
+      "specificity": 0.95,
+      "mcc": 0.856,
+      "raw_brier": 0.0697,
+      "final_brier": 0.0852,
+      "raw_ece": 0.129,
+      "final_ece": 0.1822
     },
     "bootstrap_95ci": {
       "f1": [
-        0.8605,
-        0.9703
+        0.9065,
+        0.9806
       ],
       "specificity": [
-        0.7826,
+        0.875,
         1.0
       ],
       "raw_brier": [
-        0.0523,
-        0.1213
+        0.0496,
+        0.0927
       ],
       "final_brier": [
-        0.0808,
-        0.1328
+        0.0683,
+        0.103
       ],
       "raw_ece": [
-        0.0629,
-        0.1618
+        0.0983,
+        0.1687
       ],
       "final_ece": [
-        0.1276,
-        0.2351
+        0.1492,
+        0.2227
       ]
     },
     "risk_coverage": {
       "tau_80": {
-        "raw_auto_closed": 24,
+        "raw_auto_closed": 40,
         "raw_cov_pct": 33.3,
         "raw_fn": 2,
-        "final_auto_closed": 10,
-        "final_cov_pct": 13.9,
+        "final_auto_closed": 22,
+        "final_cov_pct": 18.3,
         "final_fn": 0,
         "fn_reduction_pct": 100.0
       },
       "tau_85": {
-        "raw_auto_closed": 21,
-        "raw_cov_pct": 29.2,
+        "raw_auto_closed": 33,
+        "raw_cov_pct": 27.5,
         "raw_fn": 2,
-        "final_auto_closed": 7,
-        "final_cov_pct": 9.7,
+        "final_auto_closed": 16,
+        "final_cov_pct": 13.3,
         "final_fn": 0,
         "fn_reduction_pct": 100.0
       },
       "tau_90": {
-        "raw_auto_closed": 14,
-        "raw_cov_pct": 19.4,
+        "raw_auto_closed": 18,
+        "raw_cov_pct": 15.0,
         "raw_fn": 0,
         "final_auto_closed": 0,
         "final_cov_pct": 0.0,
@@ -152,8 +154,8 @@
     }
   },
   "mcnemar_nemotron_vs_qwen15_matched": {
-    "pairs": 72,
-    "a_only_right": 36,
+    "pairs": 120,
+    "a_only_right": 67,
     "b_only_right": 1,
     "p_value_exact": 0.0
   }
