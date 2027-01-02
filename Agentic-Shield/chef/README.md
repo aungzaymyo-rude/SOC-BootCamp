@@ -6,9 +6,31 @@ Standalone, zero-`eval`, bounded defensive microservice that automates multi-sta
 > **Never ask an LLM to decode bytes directly.** LLMs hallucinate Base64/hex/XOR characters.
 > Instead, **Layer 1** solves most real SOC obfuscation deterministically in `<10 ms`, **Layer 2** optionally asks an LLM *only* for a whitelisted JSON recipe when Layer 1 stalls, and **Layer 3** executes safely with zip-bomb/ReDoS caps, CyberChef-compatible export, defanged IOCs, and mandatory `untrusted_output: true` taint warnings.
 
+## Folder Structure
+```text
+Agentic-Shield/chef/
+├── app/
+│   ├── main.py              # FastAPI microservice (port 8030)
+│   ├── engine.py            # 3-layer neuro-symbolic beam search + optional AI planner
+│   ├── crypto_ops.py        # Base64/32/85/custom, Hex, URL, HTML, Gzip/Zlib/Deflate/BZ2/LZMA, XOR (1/multi-byte), RC4
+│   ├── script_deobf.py      # Static PS (-enc, [char], -f, ticks), BAT (^), VBS Chr(), JS Packer/fromCharCode, PHP gzinflate
+│   ├── privacy_guard.py     # PII/secret redaction BEFORE Layer 2 + zero-egress accounting
+│   ├── taint_and_ioc.py     # Multi-stage IPI/INC taint scan + defanged PROVISIONAL IOCs
+│   └── cyberchef_export.py  # CyberChef JSON recipe + 1-click deep-link URL exporter
+├── datasets/
+│   ├── build_eval_pack.py   # Reproducible generator for chef_eval_pack.ndjson
+│   ├── chef_eval_pack.ndjson
+│   └── external/JsDeObsBench/
+├── benchmark/
+│   └── run_eval.py          # Automated RQ1–RQ4 evaluator
+├── manuscript/              # Dedicated research paper workspace
+├── Dockerfile
+└── requirements.txt
+```
+
 ## Architecture (3 Layers)
-1. **Layer 1 — Deterministic Beam Search (`0` LLM, `<10 ms`):**
-   - `18` whitelisted pure transforms: `ps_extract_enc`, `base64_decode`, `base32_decode`, `base85_decode`, `utf16le_decode`, `url_decode`, `html_unescape`, `hex_decode`, `unicode_unescape`, `from_char_code`, `bat_deobfuscate`, `gunzip`, `zlib_inflate`, `raw_deflate`, `rot13`, `reverse`, `xor`, `strip_substring` — plus automatic single-byte XOR brute-force.
+1. **Layer 1 — Deterministic Beam Search (`0` LLM, `0`-byte egress):**
+   - `25` whitelisted pure transforms (`crypto_ops.py` + `script_deobf.py`) plus automatic single-byte & multi-byte XOR brute-force.
    - Scored by Shannon entropy delta, printable ASCII ratio, and SOC execution indicators (`powershell`, `IEX`, `http://`, `MZ`, `ELF`, etc.).
 2. **Layer 2 — Optional AI Recipe Planner (JSON Whitelist Only):**
    - Disabled unless `CHEF_LLM_URL` is set (OpenAI-compatible `/chat/completions`).

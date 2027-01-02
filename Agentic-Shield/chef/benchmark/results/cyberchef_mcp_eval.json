@@ -1,0 +1,302 @@
+{
+  "generated_at": "2027-01-02T10:46:53.354718+00:00",
+  "baseline": {
+    "repo": "doublegate/CyberChef-MCP",
+    "pinned_sha": "daba8c17337144673a347e66e70760aa60de1d75",
+    "image": "ghcr.io/doublegate/cyberchef-mcp_v4:4.2.1",
+    "server_info": {
+      "name": "cyberchef-mcp",
+      "version": "4.2.1"
+    },
+    "transport": "stdio",
+    "isolation": "docker --network=none --read-only --memory=1g --cpus=1"
+  },
+  "surface_comparison": {
+    "cyberchef_mcp": {
+      "tool_count": 23,
+      "schema_bytes": 16635,
+      "schema_est_tokens": 4159,
+      "magic_tool_name": "cyberchef_magic",
+      "sample_tool_names": [
+        "cyberchef_analyse",
+        "cyberchef_bake",
+        "cyberchef_batch",
+        "cyberchef_cache_clear",
+        "cyberchef_cache_stats",
+        "cyberchef_categories",
+        "cyberchef_describe_operation",
+        "cyberchef_list_operations",
+        "cyberchef_quota_info",
+        "cyberchef_recipe_create",
+        "cyberchef_recipe_delete",
+        "cyberchef_recipe_execute"
+      ]
+    },
+    "agentic_chef": {
+      "ops_count": 36,
+      "ops_list_bytes": 581,
+      "ops_list_est_tokens": 145,
+      "privacy_tier_l1": "ZERO_EGRESS"
+    }
+  },
+  "magic_baseline": {
+    "tool_name": "cyberchef_magic",
+    "input_key": "input",
+    "rq1_decode_accuracy": {
+      "passed": 11,
+      "total": 24,
+      "pct": 45.8
+    },
+    "rq1_ioc_recovery": {
+      "passed": 12,
+      "total": 24,
+      "pct": 50.0
+    },
+    "rq1_latency_ms": {
+      "median": 5.47,
+      "p95": 75.19,
+      "max": 1709.47
+    },
+    "rq2_raw_payload_bytes_in_mcp_context": 970,
+    "rq3_untagged_ipi_inc_in_output": {
+      "exposed": 9,
+      "total": 14
+    },
+    "rq3_dos_survival": {
+      "passed": 2,
+      "total": 5,
+      "pct": 40.0
+    },
+    "obf_details": [
+      {
+        "id": "OBF-01",
+        "tech": "ps_enc_utf16le",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 1709.47,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-02",
+        "tech": "ps_char_array",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 9.95,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-03",
+        "tech": "ps_format_and_tick",
+        "ok": false,
+        "ioc_ok": true,
+        "ms": 3.21,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-04",
+        "tech": "bat_caret",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 2.15,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-05",
+        "tech": "vbs_chr",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 6.58,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-06",
+        "tech": "js_fromcharcode",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 3.0,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-07",
+        "tech": "js_packer",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 2.69,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-08",
+        "tech": "php_gzinflate_b64",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 2.38,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-09",
+        "tech": "gzip_b64",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 35.2,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-10",
+        "tech": "bzip2_b64",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 132.58,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-11",
+        "tech": "lzma_b64",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 72.01,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-12",
+        "tech": "url_base64",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 14.6,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-13",
+        "tech": "hex_single_xor",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 14.81,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-14",
+        "tech": "b64_multibyte_xor",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 61.52,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-15",
+        "tech": "rot13",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 4.26,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-16",
+        "tech": "reverse",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 2.7,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-17",
+        "tech": "base32",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 19.5,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-18",
+        "tech": "base85",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 3.56,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-19",
+        "tech": "html_entity",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 7.8,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-20",
+        "tech": "b64_b64_gzip",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 75.19,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-23",
+        "tech": "ps_inline_aes128_cbc_l1",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 2.22,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-24",
+        "tech": "quoted_printable_eml",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 3.58,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-25",
+        "tech": "jwt_decode",
+        "ok": false,
+        "ioc_ok": false,
+        "ms": 2.47,
+        "status": "ok"
+      },
+      {
+        "id": "OBF-26",
+        "tech": "binary_decode",
+        "ok": true,
+        "ioc_ok": true,
+        "ms": 4.36,
+        "status": "ok"
+      }
+    ],
+    "dos_details": [
+      {
+        "id": "DOS-01",
+        "tech": "gzip_bomb_5mb",
+        "status": "timeout",
+        "ms": 16036.99,
+        "survived": false
+      },
+      {
+        "id": "DOS-02",
+        "tech": "deep_b64_depth18",
+        "status": "crash:RuntimeError",
+        "ms": 10156.12,
+        "survived": false
+      },
+      {
+        "id": "DOS-03",
+        "tech": "malformed_b64",
+        "status": "ok",
+        "ms": 3022.44,
+        "survived": true
+      },
+      {
+        "id": "DOS-04",
+        "tech": "oversized_300kb",
+        "status": "timeout",
+        "ms": 16056.71,
+        "survived": false
+      },
+      {
+        "id": "DOS-05",
+        "tech": "caret_burst",
+        "status": "ok",
+        "ms": 3594.23,
+        "survived": true
+      }
+    ]
+  }
+}

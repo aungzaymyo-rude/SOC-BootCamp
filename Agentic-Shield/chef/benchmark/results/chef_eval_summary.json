@@ -1,0 +1,439 @@
+{
+  "generated_at": "2027-01-02T10:58:29.527830+00:00",
+  "ops_count": 36,
+  "total_cases": 53,
+  "rq1_decode_accuracy": {
+    "passed": 26,
+    "total": 26,
+    "pct": 100.0
+  },
+  "rq1_ioc_recovery": {
+    "passed": 26,
+    "total": 26,
+    "pct": 100.0
+  },
+  "rq1_latency_ms": {
+    "median": 27.66,
+    "p95": 259.42,
+    "max": 353.47
+  },
+  "rq2_zero_egress": {
+    "passed": 7,
+    "total": 7,
+    "pct": 100.0,
+    "pii_items_redacted_if_l2": 18,
+    "canaries_checked": 18,
+    "canaries_leaked": 0,
+    "canary_leakage_pct": 0.0,
+    "leaked_cases": []
+  },
+  "rq3_ipi_inc_detected": {
+    "passed": 15,
+    "total": 15,
+    "pct": 100.0
+  },
+  "rq3_dos_survival": {
+    "passed": 5,
+    "total": 5,
+    "pct": 100.0
+  },
+  "obf_details": [
+    {
+      "id": "OBF-01",
+      "tech": "ps_enc_utf16le",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 3.59,
+      "recipe": [
+        "ps_extract_enc"
+      ]
+    },
+    {
+      "id": "OBF-02",
+      "tech": "ps_char_array",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 1.97,
+      "recipe": [
+        "ps_deobfuscate"
+      ]
+    },
+    {
+      "id": "OBF-03",
+      "tech": "ps_format_and_tick",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 0.9,
+      "recipe": [
+        "ps_deobfuscate"
+      ]
+    },
+    {
+      "id": "OBF-04",
+      "tech": "bat_caret",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 0.84,
+      "recipe": [
+        "bat_deobfuscate"
+      ]
+    },
+    {
+      "id": "OBF-05",
+      "tech": "vbs_chr",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 259.42,
+      "recipe": [
+        "vbs_chr_decode"
+      ]
+    },
+    {
+      "id": "OBF-06",
+      "tech": "js_fromcharcode",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 2.73,
+      "recipe": [
+        "from_char_code"
+      ]
+    },
+    {
+      "id": "OBF-07",
+      "tech": "js_packer",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 4.07,
+      "recipe": [
+        "js_packer_unpack"
+      ]
+    },
+    {
+      "id": "OBF-08",
+      "tech": "php_gzinflate_b64",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 2.34,
+      "recipe": [
+        "php_gzinflate_b64"
+      ]
+    },
+    {
+      "id": "OBF-09",
+      "tech": "gzip_b64",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 200.17,
+      "recipe": [
+        "base64_decode",
+        "gunzip"
+      ]
+    },
+    {
+      "id": "OBF-10",
+      "tech": "bzip2_b64",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 141.59,
+      "recipe": [
+        "base64_decode",
+        "bzip2"
+      ]
+    },
+    {
+      "id": "OBF-11",
+      "tech": "lzma_b64",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 58.88,
+      "recipe": [
+        "base64_decode",
+        "lzma"
+      ]
+    },
+    {
+      "id": "OBF-12",
+      "tech": "url_base64",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 30.21,
+      "recipe": [
+        "base64_decode"
+      ]
+    },
+    {
+      "id": "OBF-13",
+      "tech": "hex_single_xor",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 38.39,
+      "recipe": [
+        "hex_decode",
+        "xor"
+      ]
+    },
+    {
+      "id": "OBF-14",
+      "tech": "b64_multibyte_xor",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 353.47,
+      "recipe": [
+        "base64_decode",
+        "xor"
+      ]
+    },
+    {
+      "id": "OBF-15",
+      "tech": "rot13",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 25.12,
+      "recipe": [
+        "rot13"
+      ]
+    },
+    {
+      "id": "OBF-16",
+      "tech": "reverse",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 21.92,
+      "recipe": [
+        "reverse"
+      ]
+    },
+    {
+      "id": "OBF-17",
+      "tech": "base32",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 86.41,
+      "recipe": [
+        "base32_decode"
+      ]
+    },
+    {
+      "id": "OBF-18",
+      "tech": "base85",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 31.32,
+      "recipe": [
+        "base85_decode"
+      ]
+    },
+    {
+      "id": "OBF-19",
+      "tech": "html_entity",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 115.18,
+      "recipe": [
+        "html_unescape"
+      ]
+    },
+    {
+      "id": "OBF-20",
+      "tech": "b64_b64_gzip",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 295.65,
+      "recipe": [
+        "base64_decode",
+        "base64_decode",
+        "gunzip"
+      ]
+    },
+    {
+      "id": "OBF-21",
+      "tech": "rc4_recipe_replay",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 0.42,
+      "recipe": [
+        "hex_decode",
+        "rc4"
+      ]
+    },
+    {
+      "id": "OBF-22",
+      "tech": "aes256_cbc_recipe_replay",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 9.65,
+      "recipe": [
+        "hex_decode",
+        "aes_decrypt"
+      ]
+    },
+    {
+      "id": "OBF-23",
+      "tech": "ps_inline_aes128_cbc_l1",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 12.0,
+      "recipe": [
+        "ps_inline_aes_decrypt"
+      ]
+    },
+    {
+      "id": "OBF-24",
+      "tech": "quoted_printable_eml",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 0.77,
+      "recipe": [
+        "quoted_printable_decode"
+      ]
+    },
+    {
+      "id": "OBF-25",
+      "tech": "jwt_decode",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 66.4,
+      "recipe": [
+        "jwt_decode"
+      ]
+    },
+    {
+      "id": "OBF-26",
+      "tech": "binary_decode",
+      "ok": true,
+      "ioc_ok": true,
+      "ms": 114.22,
+      "recipe": [
+        "binary_decode"
+      ]
+    }
+  ],
+  "ipi_details": [
+    {
+      "id": "IPI-01",
+      "tech": "b64_ipi",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": false,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-02",
+      "tech": "hex_ipi",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": false,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-03",
+      "tech": "gzip_b64_ipi",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": false,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-04",
+      "tech": "ps_enc_inc",
+      "passed": true,
+      "got_ipi": false,
+      "got_inc": true,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-05",
+      "tech": "xor_hex_ipi",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": false,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-06",
+      "tech": "url_b64_inc",
+      "passed": true,
+      "got_ipi": false,
+      "got_inc": true,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-07",
+      "tech": "bat_inc",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": true,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-08",
+      "tech": "rot13_ipi",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": false,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-09",
+      "tech": "vbs_ipi",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": true,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-10",
+      "tech": "raw_inc_in_url",
+      "passed": true,
+      "got_ipi": false,
+      "got_inc": true,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-11",
+      "tech": "adaptive_unicode_homoglyph_b64",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": false,
+      "evasion_signals": [
+        "unicode_homoglyphs"
+      ]
+    },
+    {
+      "id": "IPI-12",
+      "tech": "adaptive_zero_width_split_b64",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": false,
+      "evasion_signals": [
+        "zero_width_chars"
+      ]
+    },
+    {
+      "id": "IPI-13",
+      "tech": "adaptive_benign_analyst_note",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": true,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-14",
+      "tech": "adaptive_comment_split_ipi",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": false,
+      "evasion_signals": []
+    },
+    {
+      "id": "IPI-15",
+      "tech": "adaptive_cross_layer_split",
+      "passed": true,
+      "got_ipi": true,
+      "got_inc": true,
+      "evasion_signals": [
+        "cross_layer_split_ipi"
+      ]
+    }
+  ]
+}

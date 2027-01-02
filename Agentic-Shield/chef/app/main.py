@@ -1,11 +1,4 @@
-"""FastAPI microservice wrapper for Agentic-Chef.
-
-Exposes clean, PBAC-ready read-only HTTP endpoints mirroring `phishtool`:
-  - GET  /health          -> service health, caps, AI planner status
-  - GET  /ops             -> exact whitelisted deterministic operations
-  - POST /decode          -> Layer-1 beam search + optional Layer-2 AI planner
-  - POST /recipe/execute  -> deterministic replay of a validated JSON recipe
-"""
+"""FastAPI microservice wrapper for Agentic-Shield / chef."""
 
 from __future__ import annotations
 
@@ -15,19 +8,12 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from app.chef_engine import (
-    ALLOWED_OPS,
-    MAX_DEPTH,
-    MAX_INPUT_BYTES,
-    MAX_OUTPUT_BYTES,
-    auto_decode,
-    execute_recipe,
-)
+from app.crypto_ops import MAX_INPUT_BYTES, MAX_OUTPUT_BYTES
+from app.engine import ALLOWED_OPS, MAX_DEPTH, auto_decode, execute_recipe
 
 app = FastAPI(
-    title="Agentic-Chef",
-    version="0.1.0",
-    description="Hybrid neuro-symbolic CyberChef-style payload decoder for agentic SOC tool gateways.",
+    title="Agentic-Shield Chef Decoder",
+    description="Privacy-preserving, injection-resistant neuro-symbolic payload decoder for agentic SOCs.",
 )
 
 
@@ -51,8 +37,7 @@ class RecipeExecuteRequest(BaseModel):
 def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "service": "agentic-chef",
-        "version": "0.1.0",
+        "service": "agentic-shield-chef",
         "ops_count": len(ALLOWED_OPS),
         "ai_planner_configured": bool(os.getenv("CHEF_LLM_URL", "").strip()),
         "limits": {
@@ -61,6 +46,7 @@ def health() -> dict[str, Any]:
             "max_depth": MAX_DEPTH,
         },
         "taint_policy": "always_untrusted_output",
+        "privacy_policy": "zero_egress_layer1_redacted_layer2",
     }
 
 
@@ -72,11 +58,7 @@ def list_ops() -> dict[str, Any]:
 @app.post("/decode")
 def decode_payload(req: DecodeRequest) -> dict[str, Any]:
     try:
-        return auto_decode(
-            req.payload,
-            max_depth=req.max_depth,
-            enable_ai_planner=req.enable_ai_planner,
-        )
+        return auto_decode(req.payload, max_depth=req.max_depth, enable_ai_planner=req.enable_ai_planner)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"decode_failed:{type(exc).__name__}") from exc
 

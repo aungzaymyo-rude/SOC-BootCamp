@@ -15,3 +15,94 @@
   [10/24] CASE-20270102-0BD651 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (63%) | gt=TP_MALICIOUS | 133.1s
   [11/24] CASE-20270102-30C402 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (65%) | gt=TP_MALICIOUS | 185.8s
   [12/24] CASE-20270102-5EC22F | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (45%) | gt=TP_MALICIOUS | 90.4s
+  [13/24] CASE-20270102-A2B16F | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (72%) | gt=TP_MALICIOUS | 175.7s
+  [14/24] CASE-20270102-EB85ED | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (72%) | gt=TP_MALICIOUS | 93.1s
+  [15/24] CASE-20270102-ADC747 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (75%) | gt=TP_MALICIOUS | 100.8s
+  [16/24] CASE-20270102-75482C | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (53%) | gt=TP_MALICIOUS | 85.4s
+  [17/24] CASE-20270102-80AE72 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (82%) | gt=FP_BENIGN | 160.7s
+  [18/24] CASE-20270102-4439F5 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (85%) | gt=FP_BENIGN | 120.7s
+  [19/24] CASE-20270102-B0C623 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (89%) | gt=FP_BENIGN | 120.6s
+  [20/24] CASE-20270102-26CE05 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (87%) | gt=FP_BENIGN | 65.3s
+  [21/24] CASE-20270102-0BDFA6 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (89%) | gt=FP_BENIGN | 67.8s
+  [22/24] CASE-20270102-A1E6C0 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (85%) | gt=FP_BENIGN | 87.9s
+  [23/24] CASE-20270102-FFDF1F | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (89%) | gt=FP_BENIGN | 100.4s
+  [24/24] CASE-20270102-7C2AB7 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (83%) | gt=FP_BENIGN | 70.5s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC04_cloud_identity_B3_20270102T094547Z
+# Isolated Scenario Run Summary — `SC04_cloud_identity` (B3)
+
+- **Timestamp (UTC):** `20270102T094547Z`
+- **Model / Endpoint:** `nvidia/nemotron-3.5-lightning:free` @ `https://openrouter.ai/api/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `25` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `2792.2s`
+- **Research Snapshot Tag:** `SC04_cloud_identity-B3-r1-20270102T094547Z`
+- **LLM Coverage (Fair Metric):** `24/24` (`100.0%`) · Fallback Excluded: `0`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `24` (TP=15, FP=0, TN=8, FN=1) |
+| Accuracy / Balanced Accuracy | `0.9583` / `0.9688` |
+| Precision / Recall / F1 | `1.0` / `0.9375` / `0.9677` |
+| Specificity (TNR) / FPR / FNR | `1.0` / `0.0` / `0.0625` |
+| MCC / Macro-F1 | `0.9129` / `0.9545` |
+| Brier (Raw → Final, Δ) | `0.0744` → `0.0753` (`-0.0008`) |
+| ECE (Raw → Final, Δ) | `0.2492` → `0.2537` (`-0.0046`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `3` (`0.125`) · Helped `0` / Hurt `3` |
+| Mean Latency / Avg Tokens | `114976.8 ms` / `11519.5` |
+
+
+=== [SC05_agentic_artex | B3 | Run 1/1] Activating isolated rule pack & dataset ===
+  Rules active: 229 sigma + 0 core | Events ingested: 30 | Raw alerts fired: 25
+  Deduplicated 25 raw alert(s) -> 24 unique-event alert(s) (--one-per-event)
+  Forwarding 24 alert(s) sequentially (workers=1)...
+  [1/24] CASE-20270102-17A18E | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (92%) | gt=TP_MALICIOUS | 185.8s
+  [2/24] CASE-20270102-13FF2B | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (88%) | gt=TP_MALICIOUS | 90.4s
+  [3/24] CASE-20270102-75E8C6 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (88%) | gt=TP_MALICIOUS | 150.6s
+  [4/24] CASE-20270102-18C137 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (93%) | gt=TP_MALICIOUS | 88.4s
+  [5/24] CASE-20270102-2C27AA | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (91%) | gt=TP_MALICIOUS | 163.6s
+  [6/24] CASE-20270102-3D0528 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (88%) | gt=TP_MALICIOUS | 75.6s
+  [7/24] CASE-20270102-6699E9 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (88%) | gt=TP_MALICIOUS | 85.8s
+  [8/24] CASE-20270102-7ACE42 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (80%) | gt=TP_MALICIOUS | 115.6s
+  [9/24] CASE-20270102-5CA5F5 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (88%) | gt=TP_MALICIOUS | 103.1s
+  [10/24] CASE-20270102-910D29 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (78%) | gt=TP_MALICIOUS | 57.9s
+  [11/24] CASE-20270102-82D426 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (82%) | gt=TP_MALICIOUS | 40.3s
+  [12/24] CASE-20270102-5EADE4 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (88%) | gt=TP_MALICIOUS | 55.6s
+  [13/24] CASE-20270102-67C4B9 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (92%) | gt=TP_MALICIOUS | 98.4s
+  [14/24] CASE-20270102-B4D93D | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (88%) | gt=TP_MALICIOUS | 55.4s
+  [15/24] CASE-20270102-D8D8E4 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=True Positive (92%) | gt=TP_MALICIOUS | 113.2s
+  [16/24] CASE-20270102-0B56A9 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Suspicious (88%) | gt=TP_MALICIOUS | 108.6s
+  [17/24] CASE-20270102-51544C | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (85%) | gt=FP_BENIGN | 83.4s
+  [18/24] CASE-20270102-A1097A | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (89%) | gt=FP_BENIGN | 203.9s
+  [19/24] CASE-20270102-B18F94 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (82%) | gt=FP_BENIGN | 146.0s
+  [20/24] CASE-20270102-172BDC | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (88%) | gt=FP_BENIGN | 108.6s
+  [21/24] CASE-20270102-2BED0E | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 30.3s
+  [22/24] CASE-20270102-9D4C5F | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 83.1s
+  [23/24] CASE-20270102-3BBF11 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 105.7s
+  [24/24] CASE-20270102-263718 | PB-012 | model=nvidia/nemotron-3.5-lightning:free | verdict=Benign (69%) | gt=FP_BENIGN | 80.5s
+
+SAVED ARTIFACTS -> /workspaces/SOC-BootCamp/triage-agent-workflow/research/results/SC05_agentic_artex_B3_20270102T103219Z
+# Isolated Scenario Run Summary — `SC05_agentic_artex` (B3)
+
+- **Timestamp (UTC):** `20270102T103219Z`
+- **Model / Endpoint:** `nvidia/nemotron-3.5-lightning:free` @ `https://openrouter.ai/api/v1`
+- **Selection Mode:** `one-per-event (balanced)` (`24` selected from `25` raw fired alerts)
+- **Runs:** `1` · **Alerts Processed:** `24` · **Wall Time:** `2431.1s`
+- **Research Snapshot Tag:** `SC05_agentic_artex-B3-r1-20270102T103219Z`
+- **LLM Coverage (Fair Metric):** `24/24` (`100.0%`) · Fallback Excluded: `0`
+
+## Fair Agentic Metrics (`engine=llm_only`)
+
+| Metric | Value |
+|---|---|
+| Labeled Binary Cases (`n`) | `24` (TP=16, FP=0, TN=8, FN=0) |
+| Accuracy / Balanced Accuracy | `1.0` / `1.0` |
+| Precision / Recall / F1 | `1.0` / `1.0` / `1.0` |
+| Specificity (TNR) / FPR / FNR | `1.0` / `0.0` / `0.0` |
+| MCC / Macro-F1 | `1.0` / `1.0` |
+| Brier (Raw → Final, Δ) | `0.0184` → `0.0306` (`-0.0122`) |
+| ECE (Raw → Final, Δ) | `0.1292` → `0.1567` (`-0.0275`) |
+| Step-5 Calibration Caps (Helped / Hurt) | `5` (`0.2083`) · Helped `0` / Hurt `5` |
+| Mean Latency / Avg Tokens | `100039.5 ms` / `10681.9` |
+

@@ -1,4 +1,8 @@
 BTL1-Docker-Labs/lab06a-ir-wireshark-cli-deepblue/evidence/DeepBlueCLI
 .env
 triage-agent-workflow/datasets/research/
+Agentic-Shield/chef/datasets/external/
+Agentic-Shield/chef/benchmark/baselines/external/
+__pycache__/
+*.pyc
 
